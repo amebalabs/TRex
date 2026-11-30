@@ -637,7 +637,7 @@ public class TRex: NSObject {
         logger.info("📐 Image loaded: \(cgImage.width, privacy: .public)x\(cgImage.height, privacy: .public)")
 
         // Always check for QR codes first
-        let text = parseQR(image: cgImage)
+        let text = await parseQR(image: cgImage)
         guard text.isEmpty else {
             logger.info("📱 QR code detected, result length: \(text.count, privacy: .public)")
             if preferences.autoOpenQRCodeURL {
@@ -1134,8 +1134,13 @@ public class TRex: NSObject {
         }
     }
 
-    func parseQR(image: CGImage) -> String {
-        let image = CIImage(cgImage: image)
+    /// Detect a QR code payload in a captured image.
+    ///
+    /// `CIDetector` builds a Core Image context and scans the whole image. Keep that
+    /// work off the main actor so a capture never holds up the menu bar, the frozen
+    /// selection overlay, or the pasteboard write that follows recognition.
+    nonisolated static func detectQRPayload(in cgImage: CGImage) -> String {
+        let image = CIImage(cgImage: cgImage)
 
         let detector = CIDetector(ofType: CIDetectorTypeQRCode,
                                   context: nil,
@@ -1146,6 +1151,14 @@ public class TRex: NSObject {
         return features.compactMap { feature in
             (feature as? CIQRCodeFeature)?.messageString
         }.joined(separator: " ")
+    }
+
+    func parseQR(image: CGImage) async -> String {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: Self.detectQRPayload(in: image))
+            }
+        }
     }
 
 }
