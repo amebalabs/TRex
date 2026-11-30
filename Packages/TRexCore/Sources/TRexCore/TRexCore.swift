@@ -784,11 +784,18 @@ public class TRex: NSObject {
     }
 
 
+    /// Budget for a first recognition attempt on any engine other than Vision.
+    private static let primaryOCRTimeout: TimeInterval = 5.0
+
     private func performOCR(with engine: OCREngine, cgImage: CGImage, languages: [String], notifyOnFailure: Bool = true) async -> OCRResult? {
         logger.info("🔧 performOCR called with engine: \(engine.name, privacy: .public)")
+        let budget = Self.ocrAttemptBudget(
+            forEngineIdentifier: engine.identifier,
+            visionTimeout: Self.visionOCRTimeout,
+            defaultTimeout: Self.primaryOCRTimeout
+        )
         do {
-            // Use timeout utility for 5 second timeout
-            var result = try await withTimeout(seconds: 5.0) {
+            var result = try await withTimeout(seconds: budget) {
                 try await engine.recognizeText(
                     in: cgImage,
                     languages: languages,
@@ -811,13 +818,51 @@ public class TRex: NSObject {
 
             return result
         } catch TimeoutError.timedOut {
-            logger.error("⏱️ OCR timed out after 5 seconds, falling back to Vision")
-            return await performVisionOCR(cgImage: cgImage, excludingEngineIdentifier: engine.identifier, notifyOnFailure: notifyOnFailure)
+            logger.error("⏱️ \(engine.name, privacy: .public) timed out after \(budget, privacy: .public)s; retrying at the alternate recognition level")
+            return await performVisionOCR(
+                cgImage: cgImage,
+                excludingEngineIdentifier: engine.identifier,
+                notifyOnFailure: notifyOnFailure,
+                startingAt: Self.recoveryLevel(
+                    afterTimingOutEngineIdentifier: engine.identifier,
+                    automaticallyDetectsLanguage: preferences.automaticLanguageDetection
+                )
+            )
         } catch {
             logger.error("❌ \(engine.name, privacy: .public) failed with error: \(error.localizedDescription, privacy: .public)")
             logger.error("  → Falling back to Vision")
             return await performVisionOCR(cgImage: cgImage, excludingEngineIdentifier: engine.identifier, notifyOnFailure: notifyOnFailure)
         }
+    }
+
+    /// Time budget for the first recognition attempt on `engineIdentifier`.
+    ///
+    /// Vision bounds its own attempts separately (`visionOCRTimeout`, used by
+    /// `recognizeWithVision`). Giving it a shorter outer cap here would abandon a
+    /// request that was about to succeed — and immediately start a second, competing
+    /// one — which is exactly the 5–15 second delay reported in issue #115.
+    nonisolated static func ocrAttemptBudget(
+        forEngineIdentifier engineIdentifier: String,
+        visionTimeout: TimeInterval,
+        defaultTimeout: TimeInterval
+    ) -> TimeInterval {
+        engineIdentifier == "vision" ? visionTimeout : defaultTimeout
+    }
+
+    /// Which recognition level to start at after an engine times out.
+    ///
+    /// Repeating the level that just stalled leaves two Vision requests competing for the
+    /// Neural Engine. Vision stalls inside its accurate model, so recovery starts at the
+    /// fast level — unless the input language is unknown, where the fast model cannot be
+    /// trusted (issues #106/#111). That automatic-detection case still re-issues the level
+    /// that stalled; it is accepted because an unreadable fast-model result is worse, and
+    /// the retry stays bounded by the same attempt budget as any other Vision attempt.
+    nonisolated static func recoveryLevel(
+        afterTimingOutEngineIdentifier engineIdentifier: String,
+        automaticallyDetectsLanguage: Bool
+    ) -> VNRequestTextRecognitionLevel {
+        guard engineIdentifier == "vision" else { return .accurate }
+        return automaticallyDetectsLanguage ? .accurate : .fast
     }
 
     /// Upper bound for a single Vision recognition attempt. Vision can stall while the
@@ -829,8 +874,13 @@ public class TRex: NSObject {
     /// Tesseract engines can legitimately take longer than Vision.
     private static let fallbackOCRTimeout: TimeInterval = 30.0
 
-    private func performVisionOCR(cgImage: CGImage, excludingEngineIdentifier: String? = nil, notifyOnFailure: Bool = true) async -> OCRResult? {
-        logger.info("🔧 performVisionOCR called")
+    private func performVisionOCR(
+        cgImage: CGImage,
+        excludingEngineIdentifier: String? = nil,
+        notifyOnFailure: Bool = true,
+        startingAt level: VNRequestTextRecognitionLevel = .accurate
+    ) async -> OCRResult? {
+        logger.info("🔧 performVisionOCR called (starting at \(level == .accurate ? "accurate" : "fast", privacy: .public) level)")
         let automaticallyDetectsLanguage = preferences.automaticLanguageDetection
         let languages = automaticallyDetectsLanguage
             ? []
@@ -841,20 +891,27 @@ public class TRex: NSObject {
             result = try await recognizeWithVision(
                 cgImage: cgImage,
                 languages: languages,
-                recognitionLevel: .accurate,
+                recognitionLevel: level,
                 automaticallyDetectsLanguage: automaticallyDetectsLanguage
             )
         } catch {
-            logger.error("Vision OCR failed: \(error.localizedDescription, privacy: .public); retrying at fast recognition level")
+            // At most two Vision attempts: if the level we started with failed (or
+            // stalled), try the other one. Starting at `.fast` after an accurate
+            // stall keeps the wait to a single accurate attempt; if the fast model
+            // cannot handle these languages, the accurate model gets one more try.
+            let alternateLevel: VNRequestTextRecognitionLevel = level == .accurate ? .fast : .accurate
+            logger.error(
+                "Vision \(level == .accurate ? "accurate" : "fast", privacy: .public) recognition failed: \(error.localizedDescription, privacy: .public); retrying at \(alternateLevel == .accurate ? "accurate" : "fast", privacy: .public) level"
+            )
             do {
                 result = try await recognizeWithVision(
                     cgImage: cgImage,
                     languages: languages,
-                    recognitionLevel: .fast,
+                    recognitionLevel: alternateLevel,
                     automaticallyDetectsLanguage: automaticallyDetectsLanguage
                 )
             } catch {
-                logger.error("Vision fast-level retry failed: \(error.localizedDescription, privacy: .public)")
+                logger.error("Vision fallback recognition failed: \(error.localizedDescription, privacy: .public)")
                 return await recoverFromVisionFailure(
                     cgImage: cgImage,
                     languages: languages,

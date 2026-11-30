@@ -147,6 +147,44 @@ final class VisionFailureRecoveryTests: XCTestCase {
         XCTAssertTrue(result.text.contains("Привет"), "Cyrillic text should be recognized, got: \(result.text)")
     }
 
+    // MARK: - Timeout budgets (issue #115)
+
+    /// Issue #115: the primary OCR attempt was capped at 5s while Vision bounds its own
+    /// attempt at 10s. A slow-but-successful accurate request was therefore abandoned at
+    /// 5s and immediately re-run from scratch, turning a ~6s capture into 10-15s.
+    func testVisionAttemptUsesItsOwnLongerBudget() {
+        XCTAssertEqual(
+            TRex.ocrAttemptBudget(forEngineIdentifier: "vision", visionTimeout: 10, defaultTimeout: 5),
+            10
+        )
+        XCTAssertEqual(
+            TRex.ocrAttemptBudget(forEngineIdentifier: "tesseract", visionTimeout: 10, defaultTimeout: 5),
+            5
+        )
+    }
+
+    /// A timed-out accurate Vision request must not be repeated: the retry starts at the
+    /// fast level, so the user waits for one Vision attempt instead of two.
+    func testTimeoutRecoveryStartsAtFastLevelAfterVisionStalls() {
+        XCTAssertEqual(
+            TRex.recoveryLevel(afterTimingOutEngineIdentifier: "vision", automaticallyDetectsLanguage: false),
+            .fast
+        )
+        XCTAssertEqual(
+            TRex.recoveryLevel(afterTimingOutEngineIdentifier: "tesseract", automaticallyDetectsLanguage: false),
+            .accurate
+        )
+    }
+
+    /// When the input language is unknown the fast model cannot be trusted (issues
+    /// #106/#111), so recovery must stay on the accurate model.
+    func testTimeoutRecoveryKeepsAccurateWhenLanguageIsUnknown() {
+        XCTAssertEqual(
+            TRex.recoveryLevel(afterTimingOutEngineIdentifier: "vision", automaticallyDetectsLanguage: true),
+            .accurate
+        )
+    }
+
     // MARK: - Capture state recovery
 
     /// A failed capture must never leave the in-progress flag set, otherwise every
