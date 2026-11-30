@@ -57,7 +57,7 @@ Requires macOS Sonoma (14.0) or later.
 
 ## Features
 
-Every feature in TRex works offline, no internet is needed.
+Recognition runs on your Mac unless you turn on LLM OCR: Apple Vision needs no downloads, and Tesseract runs offline once its language data is installed. LLM post-processing, when enabled, also sends text to the configured provider.
 
 - Text recognition (OCR)
 - Read QR Codes and barcodes
@@ -78,6 +78,18 @@ Every feature in TRex works offline, no internet is needed.
   - `trex://captureclipboardautomation` trigger capture from clipboard and run automation
   - `trex://shortcut?name=` set Shortcut assigned to "Run Shortcut" automation action
   - `trex://showPreferences` open app preferences
+
+## OCR engines
+
+TRex ships with Apple's built-in Vision OCR and uses it by default, so a fresh install needs no configuration. The other two engines are opt-in.
+
+| Engine | When it runs | Notes |
+| --- | --- | --- |
+| **Apple Vision** | **Default** | On-device, no setup. Recognizes the languages macOS supports for your version of macOS. |
+| **Tesseract** | Opt-in: Settings → Tesseract OCR | 100+ languages. With at least one language configured it handles **every** capture, not just the languages Apple Vision lacks. LLM OCR takes precedence when both are on. |
+| **LLM OCR** | Opt-in: Settings → AI → LLM OCR Engine | Sends the capture to OpenAI, Anthropic, Ollama or a custom endpoint. Can fall back to Apple Vision when the model fails or times out. |
+
+To use **Apple Vision only**, leave Tesseract OCR and LLM OCR off. There is no separate engine picker; the engine follows those two toggles. The recognition language, including automatic detection, is set in Settings → General and applies to Apple Vision. LLM post-processing is independent of the OCR engine, so it can stay enabled while Apple Vision performs the recognition.
 
 ## Integrations
 
