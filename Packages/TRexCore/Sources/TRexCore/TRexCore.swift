@@ -1357,6 +1357,44 @@ public class TRex: NSObject {
 
 }
 
+// MARK: - Engine Selection
+
+/// The OCR engine a capture will use with the current settings.
+///
+/// The engine is implied by the Tesseract and LLM toggles rather than chosen explicitly,
+/// so this mirrors the routing in `recognizeImage` and lets the UI show the resulting
+/// choice instead of making users trace three separate settings.
+public enum ActiveOCREngine: Equatable, Sendable {
+    case appleVision
+    case tesseract
+    case llm
+}
+
+extension TRex {
+    /// Mirror of `recognizeImage`'s routing, restricted to what the settings decide.
+    public nonisolated static func activeOCREngine(
+        tesseractEnabled: Bool,
+        tesseractLanguagesConfigured: Bool,
+        llmOCRConfigured: Bool,
+        automaticLanguageDetection: Bool
+    ) -> ActiveOCREngine {
+        let useTesseract = tesseractEnabled && tesseractLanguagesConfigured
+        // Automatic detection is a Vision feature and takes the capture before the other
+        // engines are considered, including LLM OCR.
+        if automaticLanguageDetection, !useTesseract {
+            return .appleVision
+        }
+        // LLM OCR replaces every engine while it is enabled.
+        if llmOCRConfigured {
+            return .llm
+        }
+        if !useTesseract {
+            return .appleVision
+        }
+        return .tesseract
+    }
+}
+
 // MARK: Notifications
 
 extension TRex {
