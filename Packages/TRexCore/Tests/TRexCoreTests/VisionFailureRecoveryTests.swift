@@ -147,6 +147,42 @@ final class VisionFailureRecoveryTests: XCTestCase {
         XCTAssertTrue(result.text.contains("Привет"), "Cyrillic text should be recognized, got: \(result.text)")
     }
 
+    // MARK: - Model warm-up (issue #115)
+
+    /// Vision compiles its recognition model lazily, so the warm-up sample must be
+    /// recognizable (a blank image does not trigger the compile).
+    func testWarmUpImageIsNonEmptyAndContainsForegroundPixels() throws {
+        let image = try XCTUnwrap(TRex.modelWarmUpImage())
+        XCTAssertEqual(image.width, 320)
+        XCTAssertEqual(image.height, 96)
+
+        let context = try XCTUnwrap(CGContext(
+            data: nil,
+            width: image.width,
+            height: image.height,
+            bitsPerComponent: 8,
+            bytesPerRow: image.width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+
+        let data = try XCTUnwrap(context.data)
+        let bytes = data.bindMemory(to: UInt8.self, capacity: context.bytesPerRow * image.height)
+        var darkPixels = 0
+        for index in stride(from: 0, to: context.bytesPerRow * image.height, by: 4) where bytes[index] < 128 {
+            darkPixels += 1
+        }
+        XCTAssertGreaterThan(darkPixels, 100, "Warm-up image has no text pixels to recognize")
+    }
+
+    func testWarmUpRunsUnlessLLMOcrOwnsRecognition() {
+        XCTAssertTrue(TRex.shouldWarmUpVisionModel(llmOCRConfigured: false, llmFallbackEnabled: false))
+        XCTAssertTrue(TRex.shouldWarmUpVisionModel(llmOCRConfigured: false, llmFallbackEnabled: true))
+        XCTAssertTrue(TRex.shouldWarmUpVisionModel(llmOCRConfigured: true, llmFallbackEnabled: true))
+        XCTAssertFalse(TRex.shouldWarmUpVisionModel(llmOCRConfigured: true, llmFallbackEnabled: false))
+    }
+
     // MARK: - Capture state recovery
 
     /// A failed capture must never leave the in-progress flag set, otherwise every

@@ -1,3 +1,4 @@
+import CoreText
 import OSLog
 import SwiftUI
 @preconcurrency import UserNotifications
@@ -600,6 +601,97 @@ public class TRex: NSObject {
         }
 
         return await recognizeImage(cgImage)
+    }
+
+    // MARK: - Model Warm-Up
+
+    private var modelWarmUpTask: Task<Void, Never>?
+
+    /// Vision compiles its accurate recognition model the first time it recognizes text in
+    /// a process, and again after the system evicts it (for example after a sleep/wake
+    /// cycle). That compile has always landed on the user's first capture, where it shows
+    /// up as the intermittent 5–15 second delay in issue #115 — it was measured at 10+
+    /// seconds in a freshly launched process and 60 seconds on a cold system, against
+    /// ~0.1s for the same recognition once the model is warm.
+    ///
+    /// Recognize a throwaway sample in the background instead, so the model is already
+    /// compiled when a real capture arrives. A capture that runs during the warm-up is
+    /// still bounded by its own recognition timeout; leaving the warm-up in place means
+    /// the compile completes once, after which every later capture is fast.
+    public func warmUpOCRModel() {
+        guard !BundleIdentifiers.isCLI, modelWarmUpTask == nil else { return }
+        guard Self.shouldWarmUpVisionModel(
+            llmOCRConfigured: preferences.llmEnabled && preferences.llmEnableOCR,
+            llmFallbackEnabled: preferences.llmFallbackToBuiltIn
+        ) else { return }
+        guard let image = Self.modelWarmUpImage() else { return }
+
+        let automaticallyDetectsLanguage = preferences.automaticLanguageDetection
+        let languages = automaticallyDetectsLanguage
+            ? []
+            : [LanguageCodeMapper.standardize(preferences.recognitionLanguageCode)]
+        let logger = self.logger
+
+        logger.info("🔥 Warming up the Vision recognition model")
+        modelWarmUpTask = Task(priority: .utility) { [weak self] in
+            let started = Date()
+            _ = try? await VisionOCREngine().recognizeText(
+                in: image,
+                languages: languages,
+                recognitionLevel: .accurate
+            )
+            let elapsed = Date().timeIntervalSince(started)
+            logger.info("🔥 Vision model warm-up finished in \(String(format: "%.1f", elapsed), privacy: .public)s")
+            self?.modelWarmUpTask = nil
+        }
+    }
+
+    /// Vision is not used at all when LLM OCR runs without falling back to the built-in
+    /// engines, so there is nothing to warm up in that configuration.
+    nonisolated static func shouldWarmUpVisionModel(
+        llmOCRConfigured: Bool,
+        llmFallbackEnabled: Bool
+    ) -> Bool {
+        !llmOCRConfigured || llmFallbackEnabled
+    }
+
+    /// A minimal sample containing text. Vision does not compile its recognition model
+    /// for a blank image, so the warm-up sample has to be recognizable.
+    nonisolated static func modelWarmUpImage() -> CGImage? {
+        let width = 320
+        let height = 96
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+
+        let font = CTFontCreateWithName("Helvetica" as CFString, 32, nil)
+        let attributes = [
+            kCTFontAttributeName: font,
+            kCTForegroundColorAttributeName: CGColor(gray: 0, alpha: 1),
+        ] as CFDictionary
+        guard let attributed = CFAttributedStringCreate(
+            nil,
+            "TRex 0123456789" as CFString,
+            attributes
+        ) else {
+            return context.makeImage()
+        }
+
+        context.textPosition = CGPoint(x: 12, y: 32)
+        CTLineDraw(CTLineCreateWithAttributedString(attributed), context)
+
+        return context.makeImage()
     }
 
     @discardableResult
