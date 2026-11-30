@@ -49,11 +49,19 @@ final class OCREngineSelectionTests: XCTestCase {
         )
     }
 
-    /// Automatic language detection is handled by Vision and is checked before the LLM
-    /// engine, so it keeps LLM OCR out of the pipeline. Mirrors `recognizeImage`.
-    func testAutomaticDetectionBypassesLLMOcr() {
+    /// LLM OCR recognizes every language itself, so automatic language detection (a
+    /// Vision feature) must not take the capture away from it.
+    func testLLMOcrTakesPrecedenceOverAutomaticDetection() {
         XCTAssertEqual(
             engine(tesseract: false, tesseractLanguages: false, llm: true, automatic: true),
+            .llm
+        )
+    }
+
+    /// Without LLM OCR, automatic detection keeps selecting Vision.
+    func testAutomaticDetectionWithoutLLMOcrUsesVision() {
+        XCTAssertEqual(
+            engine(tesseract: false, tesseractLanguages: false, llm: false, automatic: true),
             .appleVision
         )
     }
@@ -69,6 +77,24 @@ final class OCREngineSelectionTests: XCTestCase {
             tesseractLanguagesConfigured: tesseractLanguages,
             llmOCRConfigured: llm,
             automaticLanguageDetection: automatic
+        )
+    }
+
+    /// "Fall back to built-in OCR" has to reach the router, otherwise the General row and
+    /// the LLM settings both promise an engine that Vision silently replaces on failure.
+    func testLLMFailureFallsBackOnlyWhenTheSettingIsOn() {
+        XCTAssertTrue(
+            TRex.shouldFallBackToVision(afterEngineIdentifier: "llm", llmFallbackToBuiltIn: true)
+        )
+        XCTAssertFalse(
+            TRex.shouldFallBackToVision(afterEngineIdentifier: "llm", llmFallbackToBuiltIn: false)
+        )
+        // The setting only describes LLM OCR; every other engine keeps its Vision fallback.
+        XCTAssertTrue(
+            TRex.shouldFallBackToVision(afterEngineIdentifier: "tesseract", llmFallbackToBuiltIn: false)
+        )
+        XCTAssertTrue(
+            TRex.shouldFallBackToVision(afterEngineIdentifier: "vision", llmFallbackToBuiltIn: false)
         )
     }
 }

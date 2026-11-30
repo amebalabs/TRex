@@ -89,7 +89,7 @@ TRex ships with Apple's built-in Vision OCR and uses it by default, so a fresh i
 | **Tesseract** | Opt-in: Settings → Tesseract OCR | 100+ languages. With at least one language configured it handles **every** capture, not just the languages Apple Vision lacks. LLM OCR takes precedence when both are on. |
 | **LLM OCR** | Opt-in: Settings → AI → LLM OCR Engine | Sends the capture to OpenAI, Anthropic, Ollama or a custom endpoint. Can fall back to Apple Vision when the model fails or times out. |
 
-To use **Apple Vision only**, leave Tesseract OCR and LLM OCR off. There is no separate engine picker; the engine follows those two toggles. The recognition language, including automatic detection, is set in Settings → General and applies to Apple Vision. LLM post-processing is independent of the OCR engine, so it can stay enabled while Apple Vision performs the recognition.
+To use **Apple Vision only**, leave Tesseract OCR and LLM OCR off. There is no separate engine picker; the engine follows those two toggles. The recognition language, including automatic detection, is set in Settings → General and applies to Apple Vision. While LLM OCR is enabled it takes every capture and recognizes every language itself, so those language settings then only affect the Apple Vision fallback (if "fall back to built-in OCR" is enabled). LLM post-processing is independent of the OCR engine, so it can stay enabled while Apple Vision performs the recognition.
 
 ## Integrations
 

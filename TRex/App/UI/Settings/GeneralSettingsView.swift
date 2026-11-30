@@ -127,7 +127,18 @@ struct GeneralSettingsView: View {
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .padding(.top, 4)
+
+                    if llmOCREnabled {
+                        // Language settings only survive in the Vision fallback path once
+                        // LLM OCR owns the capture.
+                        Text(llmFallbackEnabled
+                             ? "LLM OCR recognizes every language. These settings apply to the Apple Vision fallback only."
+                             : "LLM OCR recognizes every language and has no Apple Vision fallback, so these settings are not used.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
                 }
+                .disabled(llmOCREnabled && !llmFallbackEnabled)
             } else {
                 // When Tesseract is enabled, show a note about language configuration
                 Section(header: Text("Language Settings")) {
@@ -167,13 +178,21 @@ struct GeneralSettingsView: View {
         }
     }
     
+    private var llmOCREnabled: Bool {
+        preferences.llmEnabled && preferences.llmEnableOCR
+    }
+
+    private var llmFallbackEnabled: Bool {
+        preferences.llmFallbackToBuiltIn
+    }
+
     /// The engine follows the Tesseract and LLM toggles rather than being picked
     /// directly, so show the result instead of leaving users to infer it.
     private var activeEngine: ActiveOCREngine {
         TRex.activeOCREngine(
             tesseractEnabled: preferences.tesseractEnabled,
             tesseractLanguagesConfigured: !preferences.tesseractLanguages.isEmpty,
-            llmOCRConfigured: preferences.llmEnabled && preferences.llmEnableOCR,
+            llmOCRConfigured: llmOCREnabled,
             automaticLanguageDetection: preferences.automaticLanguageDetection
         )
     }
@@ -213,6 +232,10 @@ struct GeneralSettingsView: View {
         var height: CGFloat = 280
         if !preferences.tesseractEnabled {
             height += 60
+        }
+        if !preferences.tesseractEnabled, llmOCREnabled {
+            // Extra caption explaining that language settings only affect the fallback.
+            height += 24
         }
         if preferences.showMenuBarIcon {
             height += 80
