@@ -154,12 +154,51 @@ final class VisionFailureRecoveryTests: XCTestCase {
     /// 5s and immediately re-run from scratch, turning a ~6s capture into 10-15s.
     func testVisionAttemptUsesItsOwnLongerBudget() {
         XCTAssertEqual(
-            TRex.ocrAttemptBudget(forEngineIdentifier: "vision", visionTimeout: 10, defaultTimeout: 5),
+            TRex.ocrAttemptBudget(
+                forEngineIdentifier: "vision",
+                visionTimeout: 10,
+                llmTimeout: 30,
+                defaultTimeout: 5
+            ),
             10
         )
         XCTAssertEqual(
-            TRex.ocrAttemptBudget(forEngineIdentifier: "tesseract", visionTimeout: 10, defaultTimeout: 5),
+            TRex.ocrAttemptBudget(
+                forEngineIdentifier: "tesseract",
+                visionTimeout: 10,
+                llmTimeout: 30,
+                defaultTimeout: 5
+            ),
             5
+        )
+    }
+
+    /// A remote LLM vision request cannot answer inside the on-device budget, so capping it
+    /// at 5s sends every cloud capture to Apple Vision instead of the selected model.
+    func testLLMAttemptUsesTheRemoteBudget() {
+        XCTAssertEqual(
+            TRex.ocrAttemptBudget(
+                forEngineIdentifier: "llm",
+                visionTimeout: 10,
+                llmTimeout: 30,
+                defaultTimeout: 5
+            ),
+            30
+        )
+    }
+
+    /// An empty fast-level result after a stall means the fast model could not read the
+    /// script, not that the image is blank, so the accurate model gets one more attempt.
+    func testFastLevelRecoveryEscalatesWhenItFindsNoText() {
+        XCTAssertTrue(
+            TRex.shouldEscalateToAccurate(after: .fast, recognizedText: "  \n ")
+        )
+        XCTAssertFalse(
+            TRex.shouldEscalateToAccurate(after: .fast, recognizedText: "Hello")
+        )
+        // The accurate level is already the best available attempt.
+        XCTAssertFalse(
+            TRex.shouldEscalateToAccurate(after: .accurate, recognizedText: "")
         )
     }
 

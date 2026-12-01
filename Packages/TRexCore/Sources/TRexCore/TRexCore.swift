@@ -784,14 +784,23 @@ public class TRex: NSObject {
     }
 
 
-    /// Budget for a first recognition attempt on any engine other than Vision.
+    /// Budget for a first recognition attempt on an on-device engine.
     private static let primaryOCRTimeout: TimeInterval = 5.0
+
+    /// Budget for a first LLM OCR attempt.
+    ///
+    /// A remote vision request uploads the capture, waits for inference and runs a
+    /// connectivity probe first, so the 5s on-device budget abandons every cloud request
+    /// and hands the capture to Apple Vision — silently replacing the engine the user
+    /// selected. Matches `fallbackOCRTimeout`.
+    private static let llmOCRTimeout: TimeInterval = 30.0
 
     private func performOCR(with engine: OCREngine, cgImage: CGImage, languages: [String], notifyOnFailure: Bool = true) async -> OCRResult? {
         logger.info("🔧 performOCR called with engine: \(engine.name, privacy: .public)")
         let budget = Self.ocrAttemptBudget(
             forEngineIdentifier: engine.identifier,
             visionTimeout: Self.visionOCRTimeout,
+            llmTimeout: Self.llmOCRTimeout,
             defaultTimeout: Self.primaryOCRTimeout
         )
         do {
@@ -818,15 +827,16 @@ public class TRex: NSObject {
 
             return result
         } catch TimeoutError.timedOut {
-            logger.error("⏱️ \(engine.name, privacy: .public) timed out after \(budget, privacy: .public)s; retrying at the alternate recognition level")
+            let recoveryLevel = Self.recoveryLevel(
+                afterTimingOutEngineIdentifier: engine.identifier,
+                automaticallyDetectsLanguage: preferences.automaticLanguageDetection
+            )
+            logger.error("⏱️ \(engine.name, privacy: .public) timed out after \(budget, privacy: .public)s; retrying with Apple Vision at \(recoveryLevel == .accurate ? "accurate" : "fast", privacy: .public) level")
             return await performVisionOCR(
                 cgImage: cgImage,
                 excludingEngineIdentifier: engine.identifier,
                 notifyOnFailure: notifyOnFailure,
-                startingAt: Self.recoveryLevel(
-                    afterTimingOutEngineIdentifier: engine.identifier,
-                    automaticallyDetectsLanguage: preferences.automaticLanguageDetection
-                )
+                startingAt: recoveryLevel
             )
         } catch {
             logger.error("❌ \(engine.name, privacy: .public) failed with error: \(error.localizedDescription, privacy: .public)")
@@ -837,16 +847,24 @@ public class TRex: NSObject {
 
     /// Time budget for the first recognition attempt on `engineIdentifier`.
     ///
-    /// Vision bounds its own attempts separately (`visionOCRTimeout`, used by
-    /// `recognizeWithVision`). Giving it a shorter outer cap here would abandon a
-    /// request that was about to succeed — and immediately start a second, competing
-    /// one — which is exactly the 5–15 second delay reported in issue #115.
+    /// `visionOCRTimeout` bounds a Vision recognition everywhere else (`recognizeWithVision`);
+    /// the call here is not wrapped a second time, so this is its only bound. A shorter cap
+    /// would abandon a request that was about to succeed — and immediately start a second,
+    /// competing one — which is exactly the 5–15 second delay reported in issue #115.
+    ///
+    /// LLM OCR gets its own, much longer budget: a stalled cloud request is not a
+    /// failure the user asked to trade for Apple Vision.
     nonisolated static func ocrAttemptBudget(
         forEngineIdentifier engineIdentifier: String,
         visionTimeout: TimeInterval,
+        llmTimeout: TimeInterval,
         defaultTimeout: TimeInterval
     ) -> TimeInterval {
-        engineIdentifier == "vision" ? visionTimeout : defaultTimeout
+        switch engineIdentifier {
+        case "vision": return visionTimeout
+        case "llm": return llmTimeout
+        default: return defaultTimeout
+        }
     }
 
     /// Which recognition level to start at after an engine times out.
@@ -887,12 +905,21 @@ public class TRex: NSObject {
             : [LanguageCodeMapper.standardize(preferences.recognitionLanguageCode)]
 
         var result: OCRResult
+        // Set when the recovery attempt itself succeeded with no text. The fast model
+        // covers fewer scripts than the accurate one (issue #106), so only that result is
+        // worth a second look — a fast result that merely followed an accurate failure is
+        // not, because the accurate model has just run.
+        var escalateAfterFastResult = false
         do {
             result = try await recognizeWithVision(
                 cgImage: cgImage,
                 languages: languages,
                 recognitionLevel: level,
                 automaticallyDetectsLanguage: automaticallyDetectsLanguage
+            )
+            escalateAfterFastResult = Self.shouldEscalateToAccurate(
+                after: level,
+                recognizedText: result.text
             )
         } catch {
             // At most two Vision attempts: if the level we started with failed (or
@@ -922,6 +949,20 @@ public class TRex: NSObject {
             }
         }
 
+        // A stall recovered at the fast level can come back empty for scripts the fast
+        // model does not cover. An empty result is not an error, so the alternate-level
+        // retry above would not run and the clipboard would stay untouched; give the
+        // accurate model one bounded chance to find the text.
+        if escalateAfterFastResult {
+            logger.warning("⚠️ Vision fast-level recovery found no text; retrying at the accurate level")
+            result = (try? await recognizeWithVision(
+                cgImage: cgImage,
+                languages: languages,
+                recognitionLevel: .accurate,
+                automaticallyDetectsLanguage: automaticallyDetectsLanguage
+            )) ?? result
+        }
+
         if preferences.ignoreLineBreaks {
             result = result.with(text: result.text.replacingOccurrences(of: "\n", with: " "))
         }
@@ -937,6 +978,16 @@ public class TRex: NSObject {
             detectAndOpenURL(text: result.text)
         }
         return result
+    }
+
+    /// Recovery starts at the fast level after a Vision stall. The fast model covers fewer
+    /// scripts than the accurate one, so an empty result there means "look again with the
+    /// accurate model" rather than "this image has no text".
+    nonisolated static func shouldEscalateToAccurate(
+        after attemptLevel: VNRequestTextRecognitionLevel,
+        recognizedText: String
+    ) -> Bool {
+        attemptLevel == .fast && recognizedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Run a single bounded Vision recognition attempt.
