@@ -176,13 +176,6 @@ final class VisionFailureRecoveryTests: XCTestCase {
         XCTAssertGreaterThan(darkPixels, 100, "Warm-up image has no text pixels to recognize")
     }
 
-    func testWarmUpRunsUnlessLLMOcrOwnsRecognition() {
-        XCTAssertTrue(TRex.shouldWarmUpVisionModel(llmOCRConfigured: false, llmFallbackEnabled: false))
-        XCTAssertTrue(TRex.shouldWarmUpVisionModel(llmOCRConfigured: false, llmFallbackEnabled: true))
-        XCTAssertTrue(TRex.shouldWarmUpVisionModel(llmOCRConfigured: true, llmFallbackEnabled: true))
-        XCTAssertFalse(TRex.shouldWarmUpVisionModel(llmOCRConfigured: true, llmFallbackEnabled: false))
-    }
-
     // MARK: - Capture state recovery
 
     /// A failed capture must never leave the in-progress flag set, otherwise every

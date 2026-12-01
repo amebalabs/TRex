@@ -618,12 +618,12 @@ public class TRex: NSObject {
     /// compiled when a real capture arrives. A capture that runs during the warm-up is
     /// still bounded by its own recognition timeout; leaving the warm-up in place means
     /// the compile completes once, after which every later capture is fast.
+    ///
+    /// This runs in every configuration, including LLM OCR: Vision is still the fallback
+    /// for a failed or timed-out LLM request, so it is never safe to assume the compile
+    /// cannot land on a capture. The warm-up is one low-priority inference.
     public func warmUpOCRModel() {
         guard !BundleIdentifiers.isCLI, modelWarmUpTask == nil else { return }
-        guard Self.shouldWarmUpVisionModel(
-            llmOCRConfigured: preferences.llmEnabled && preferences.llmEnableOCR,
-            llmFallbackEnabled: preferences.llmFallbackToBuiltIn
-        ) else { return }
         guard let image = Self.modelWarmUpImage() else { return }
 
         let automaticallyDetectsLanguage = preferences.automaticLanguageDetection
@@ -644,15 +644,6 @@ public class TRex: NSObject {
             logger.info("🔥 Vision model warm-up finished in \(String(format: "%.1f", elapsed), privacy: .public)s")
             self?.modelWarmUpTask = nil
         }
-    }
-
-    /// Vision is not used at all when LLM OCR runs without falling back to the built-in
-    /// engines, so there is nothing to warm up in that configuration.
-    nonisolated static func shouldWarmUpVisionModel(
-        llmOCRConfigured: Bool,
-        llmFallbackEnabled: Bool
-    ) -> Bool {
-        !llmOCRConfigured || llmFallbackEnabled
     }
 
     /// A minimal sample containing text. Vision does not compile its recognition model
