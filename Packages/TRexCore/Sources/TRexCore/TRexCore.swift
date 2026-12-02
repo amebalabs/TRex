@@ -1058,6 +1058,41 @@ public class TRex: NSObject {
             return
         }
 
+        // Deliver the result first. Notifications and the history thumbnail encode
+        // (JPEG of the captured image) are optional side effects; running them ahead
+        // of the clipboard left the previous contents in place for the whole delay
+        // the user was already complaining about (issue #115).
+        if Self.shouldRouteToAutomation(
+            mode: currentInvocationMode,
+            autoOpenProvidedURL: preferences.autoOpenProvidedURL,
+            autoRunShortcut: preferences.autoRunShortcut
+        ) {
+            if #available(macOS 12, *) {
+                // run shortcuts
+                ShortcutsManager.shared.runShortcut(inputText: text)
+            }
+            var automationText = text
+
+            if preferences.autoOpenProvidedURLAddNewLine {
+                automationText.append("\n")
+            }
+            if case let urlStr = preferences.autoOpenProvidedURL.replacingOccurrences(of: "{text}", with: automationText.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""),
+               let url = URL(string: urlStr)
+            {
+                NSWorkspace.shared.open(url)
+            }
+        } else {
+            let wroteToClipboard = Self.emitCaptureOutput(
+                text,
+                isCLI: BundleIdentifiers.isCLI,
+                writeToClipboard: { PasteboardWriter.replaceString($0) },
+                printLine: { print($0) }
+            )
+            if !wroteToClipboard {
+                logger.error("❌ Failed to write OCR text to the clipboard")
+            }
+        }
+
         showNotification(text: text)
 
         // Save to capture history (GUI only)
@@ -1068,41 +1103,6 @@ public class TRex: NSObject {
                 maxEntries: preferences.captureHistoryMaxEntries
             )
         }
-
-        // Choose between automation and clipboard
-        guard Self.shouldRouteToAutomation(
-            mode: currentInvocationMode,
-            autoOpenProvidedURL: preferences.autoOpenProvidedURL,
-            autoRunShortcut: preferences.autoRunShortcut
-        ) else {
-            let wroteToClipboard = Self.emitCaptureOutput(
-                text,
-                isCLI: BundleIdentifiers.isCLI,
-                writeToClipboard: { PasteboardWriter.replaceString($0) },
-                printLine: { print($0) }
-            )
-            if !wroteToClipboard {
-                logger.error("❌ Failed to write OCR text to the clipboard")
-            }
-            return
-        }
-
-        if #available(macOS 12, *) {
-            // run shortcuts
-            ShortcutsManager.shared.runShortcut(inputText: text)
-        }
-        var text = text
-
-        if preferences.autoOpenProvidedURLAddNewLine {
-            text.append("\n")
-        }
-        if case let urlStr = preferences.autoOpenProvidedURL.replacingOccurrences(of: "{text}", with: text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""),
-           let url = URL(string: urlStr)
-        {
-            NSWorkspace.shared.open(url)
-        }
-
-        return
     }
 
     static func detectedURLs(in text: String) -> [URL] {
