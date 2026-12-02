@@ -623,7 +623,10 @@ public class TRex: NSObject {
     /// for a failed or timed-out LLM request, so it is never safe to assume the compile
     /// cannot land on a capture. The warm-up is one low-priority inference.
     public func warmUpOCRModel() {
-        guard !BundleIdentifiers.isCLI, modelWarmUpTask == nil else { return }
+        guard Self.shouldStartWarmUp(
+            isCLI: BundleIdentifiers.isCLI,
+            isWarming: modelWarmUpTask != nil
+        ) else { return }
         guard let image = Self.modelWarmUpImage() else { return }
 
         let automaticallyDetectsLanguage = preferences.automaticLanguageDetection
@@ -644,6 +647,12 @@ public class TRex: NSObject {
             logger.info("🔥 Vision model warm-up finished in \(String(format: "%.1f", elapsed), privacy: .public)s")
             self?.modelWarmUpTask = nil
         }
+    }
+
+    /// A CLI process never captures, and a second warm-up while one is already running
+    /// would only add a competing accurate request to the Neural Engine.
+    nonisolated static func shouldStartWarmUp(isCLI: Bool, isWarming: Bool) -> Bool {
+        !isCLI && !isWarming
     }
 
     /// A minimal sample containing text. Vision does not compile its recognition model
@@ -676,7 +685,11 @@ public class TRex: NSObject {
             "TRex 0123456789" as CFString,
             attributes
         ) else {
-            return context.makeImage()
+            // A blank sample does not trigger the compile, so skip the warm-up instead of
+            // spending an inference that cannot warm anything.
+            Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.ameba.TRex", category: "TRexCore")
+                .warning("⚠️ Could not render the Vision warm-up sample text; skipping warm-up")
+            return nil
         }
 
         context.textPosition = CGPoint(x: 12, y: 32)

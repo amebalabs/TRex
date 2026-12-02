@@ -176,6 +176,16 @@ final class VisionFailureRecoveryTests: XCTestCase {
         XCTAssertGreaterThan(darkPixels, 100, "Warm-up image has no text pixels to recognize")
     }
 
+    /// The warm-up is skipped in a CLI process, which never captures, and while another
+    /// warm-up is in flight, where a second accurate request would only contend for the
+    /// same model.
+    func testWarmUpStartsOnlyOutsideTheCLIAndOnlyOnce() {
+        XCTAssertTrue(TRex.shouldStartWarmUp(isCLI: false, isWarming: false))
+        XCTAssertFalse(TRex.shouldStartWarmUp(isCLI: false, isWarming: true))
+        XCTAssertFalse(TRex.shouldStartWarmUp(isCLI: true, isWarming: false))
+        XCTAssertFalse(TRex.shouldStartWarmUp(isCLI: true, isWarming: true))
+    }
+
     // MARK: - Capture state recovery
 
     /// A failed capture must never leave the in-progress flag set, otherwise every
