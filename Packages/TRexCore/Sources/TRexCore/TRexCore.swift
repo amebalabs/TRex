@@ -198,6 +198,7 @@ public class TRex: NSObject {
         if !shouldEnable {
             llmEngine = nil
             llmPostProcessor = nil
+            OCRManager.shared.unregisterEngine(identifier: "llm")
             return
         }
 
@@ -219,6 +220,7 @@ public class TRex: NSObject {
             }
         } else {
             llmEngine = nil
+            OCRManager.shared.unregisterEngine(identifier: "llm")
         }
 
         // Create post-processor if enabled
