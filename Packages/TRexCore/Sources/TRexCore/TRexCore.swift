@@ -607,12 +607,13 @@ public class TRex: NSObject {
 
     private var modelWarmUpTask: Task<Void, Never>?
 
-    /// Vision compiles its accurate recognition model the first time it recognizes text in
-    /// a process, and again after the system evicts it (for example after a sleep/wake
-    /// cycle). That compile has always landed on the user's first capture, where it shows
-    /// up as the intermittent 5–15 second delay in issue #115 — it was measured at 10+
-    /// seconds in a freshly launched process and 60 seconds on a cold system, against
-    /// ~0.1s for the same recognition once the model is warm.
+    /// Vision compiles its accurate recognition model the first time a given executable
+    /// recognizes text; the compiled model is cached on disk per binary, so the cost
+    /// returns after every app update (new binary) and whenever the system drops the
+    /// cache (OS updates, cache eviction). That compile lands on the user's first capture,
+    /// where it shows up as the intermittent 5–15 second delay in issue #115 — measured at
+    /// 28–34 seconds for a fresh binary on an M-series Mac, against ~0.1s for the same
+    /// recognition once the model is cached.
     ///
     /// Recognize a throwaway sample in the background instead, so the model is already
     /// compiled when a real capture arrives. A capture that runs during the warm-up is
