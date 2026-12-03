@@ -158,15 +158,17 @@ final class VisionFailureRecoveryTests: XCTestCase {
                 forEngineIdentifier: "vision",
                 visionTimeout: 10,
                 llmTimeout: 30,
+                tesseractTimeout: 30,
                 defaultTimeout: 5
             ),
             10
         )
         XCTAssertEqual(
             TRex.ocrAttemptBudget(
-                forEngineIdentifier: "tesseract",
+                forEngineIdentifier: "unknown-engine",
                 visionTimeout: 10,
                 llmTimeout: 30,
+                tesseractTimeout: 30,
                 defaultTimeout: 5
             ),
             5
@@ -181,6 +183,22 @@ final class VisionFailureRecoveryTests: XCTestCase {
                 forEngineIdentifier: "llm",
                 visionTimeout: 10,
                 llmTimeout: 30,
+                tesseractTimeout: 30,
+                defaultTimeout: 5
+            ),
+            30
+        )
+    }
+
+    /// Tesseract is slower than Vision and is the only engine for its languages; a 5s cap
+    /// would abandon it and hand the capture to Vision with the wrong language.
+    func testTesseractAttemptUsesTheLongerOnDeviceBudget() {
+        XCTAssertEqual(
+            TRex.ocrAttemptBudget(
+                forEngineIdentifier: "tesseract",
+                visionTimeout: 10,
+                llmTimeout: 30,
+                tesseractTimeout: 30,
                 defaultTimeout: 5
             ),
             30
@@ -211,6 +229,20 @@ final class VisionFailureRecoveryTests: XCTestCase {
         )
         XCTAssertEqual(
             TRex.recoveryLevel(afterTimingOutEngineIdentifier: "tesseract", automaticallyDetectsLanguage: false),
+            .accurate
+        )
+    }
+
+    /// `LLMOCREngine` falls back to Vision internally, so an expired LLM budget may already
+    /// have spent a full accurate attempt; recovery must not repeat it when the language
+    /// is known.
+    func testTimeoutRecoveryStartsAtFastLevelAfterLLMStalls() {
+        XCTAssertEqual(
+            TRex.recoveryLevel(afterTimingOutEngineIdentifier: "llm", automaticallyDetectsLanguage: false),
+            .fast
+        )
+        XCTAssertEqual(
+            TRex.recoveryLevel(afterTimingOutEngineIdentifier: "llm", automaticallyDetectsLanguage: true),
             .accurate
         )
     }

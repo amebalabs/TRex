@@ -60,10 +60,14 @@ public enum FrozenScreenSelectionOverlay {
             // Capture every display concurrently. Sequentially, each extra monitor pushed
             // the selection UI back by its own full-screen capture time before the user
             // could even start dragging.
+            // Only displays with a matching NSScreen can host an overlay window, so skip
+            // the rest before spending a full-screen capture on them.
+            let displays = content.displays.enumerated().compactMap { index, display in
+                SendableDisplay(display).map { (index: index, display: $0) }
+            }
             let captured: [(index: Int, image: CGImage)] = await withTaskGroup(of: (Int, CGImage?).self) { group in
-                for (index, display) in content.displays.enumerated() {
-                    let display = SendableDisplay(display)
-                    group.addTask { (index, await captureStill(of: display)) }
+                for entry in displays {
+                    group.addTask { (entry.index, await captureStill(of: entry.display)) }
                 }
 
                 var images: [(index: Int, image: CGImage)] = []
@@ -113,17 +117,19 @@ public enum FrozenScreenSelectionOverlay {
 }
 
 /// `SCDisplay` is immutable display metadata; this wrapper carries it (and the backing
-/// scale resolved on the main actor) into the concurrent capture tasks.
+/// scale resolved on the main actor) into the concurrent capture tasks. Returns nil for
+/// a display that has no `NSScreen`, which cannot be overlaid and is not worth capturing.
 private struct SendableDisplay: @unchecked Sendable {
     let display: SCDisplay
     let backingScaleFactor: CGFloat
 
     @MainActor
-    init(_ display: SCDisplay) {
+    init?(_ display: SCDisplay) {
+        guard let screen = NSScreen.screens.first(where: { $0.displayID == display.displayID }) else {
+            return nil
+        }
         self.display = display
-        self.backingScaleFactor = NSScreen.screens
-            .first(where: { $0.displayID == display.displayID })?
-            .backingScaleFactor ?? 1
+        self.backingScaleFactor = screen.backingScaleFactor
     }
 }
 

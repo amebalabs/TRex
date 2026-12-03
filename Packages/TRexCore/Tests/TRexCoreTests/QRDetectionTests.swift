@@ -3,7 +3,7 @@ import XCTest
 
 @testable import TRexCore
 
-/// QR detection now runs off the main actor so a capture never blocks the UI or the
+/// QR detection runs off the main actor so a capture never blocks the UI or the
 /// pasteboard write while the scan runs (issue #115 capture latency).
 final class QRDetectionTests: XCTestCase {
     func testDetectsGeneratedQRCode() throws {

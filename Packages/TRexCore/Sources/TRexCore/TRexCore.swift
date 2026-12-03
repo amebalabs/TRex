@@ -801,6 +801,7 @@ public class TRex: NSObject {
             forEngineIdentifier: engine.identifier,
             visionTimeout: Self.visionOCRTimeout,
             llmTimeout: Self.llmOCRTimeout,
+            tesseractTimeout: Self.fallbackOCRTimeout,
             defaultTimeout: Self.primaryOCRTimeout
         )
         do {
@@ -854,15 +855,21 @@ public class TRex: NSObject {
     ///
     /// LLM OCR gets its own, much longer budget: a stalled cloud request is not a
     /// failure the user asked to trade for Apple Vision.
+    ///
+    /// Tesseract legitimately takes longer than Vision on large captures, and its
+    /// languages are the reason the user enabled it; cutting it off at the on-device
+    /// default would hand the capture to Vision with the wrong language.
     nonisolated static func ocrAttemptBudget(
         forEngineIdentifier engineIdentifier: String,
         visionTimeout: TimeInterval,
         llmTimeout: TimeInterval,
+        tesseractTimeout: TimeInterval,
         defaultTimeout: TimeInterval
     ) -> TimeInterval {
         switch engineIdentifier {
         case "vision": return visionTimeout
         case "llm": return llmTimeout
+        case "tesseract": return tesseractTimeout
         default: return defaultTimeout
         }
     }
@@ -875,11 +882,16 @@ public class TRex: NSObject {
     /// trusted (issues #106/#111). That automatic-detection case still re-issues the level
     /// that stalled; it is accepted because an unreadable fast-model result is worse, and
     /// the retry stays bounded by the same attempt budget as any other Vision attempt.
+    ///
+    /// An LLM OCR timeout follows the same rule. `LLMOCREngine` falls back to Vision
+    /// internally when the provider fails, so by the time its budget expires the accurate
+    /// model may already be the thing that stalled; either way the user has waited the
+    /// full remote budget and a fast attempt is the quickest way to deliver text.
     nonisolated static func recoveryLevel(
         afterTimingOutEngineIdentifier engineIdentifier: String,
         automaticallyDetectsLanguage: Bool
     ) -> VNRequestTextRecognitionLevel {
-        guard engineIdentifier == "vision" else { return .accurate }
+        guard engineIdentifier == "vision" || engineIdentifier == "llm" else { return .accurate }
         return automaticallyDetectsLanguage ? .accurate : .fast
     }
 
@@ -922,10 +934,12 @@ public class TRex: NSObject {
                 recognizedText: result.text
             )
         } catch {
-            // At most two Vision attempts: if the level we started with failed (or
-            // stalled), try the other one. Starting at `.fast` after an accurate
-            // stall keeps the wait to a single accurate attempt; if the fast model
-            // cannot handle these languages, the accurate model gets one more try.
+            // One attempt per level inside this method: if the level we started with
+            // failed (or stalled), try the other one. Starting at `.fast` after an
+            // accurate stall keeps the wait to a single accurate attempt; if the fast
+            // model cannot handle these languages, the accurate model gets one more try.
+            // (A caller that already spent its own primary attempt, such as
+            // `performOCR`, adds one more request on top of these.)
             let alternateLevel: VNRequestTextRecognitionLevel = level == .accurate ? .fast : .accurate
             logger.error(
                 "Vision \(level == .accurate ? "accurate" : "fast", privacy: .public) recognition failed: \(error.localizedDescription, privacy: .public); retrying at \(alternateLevel == .accurate ? "accurate" : "fast", privacy: .public) level"
@@ -955,12 +969,19 @@ public class TRex: NSObject {
         // accurate model one bounded chance to find the text.
         if escalateAfterFastResult {
             logger.warning("⚠️ Vision fast-level recovery found no text; retrying at the accurate level")
-            result = (try? await recognizeWithVision(
-                cgImage: cgImage,
-                languages: languages,
-                recognitionLevel: .accurate,
-                automaticallyDetectsLanguage: automaticallyDetectsLanguage
-            )) ?? result
+            do {
+                result = try await recognizeWithVision(
+                    cgImage: cgImage,
+                    languages: languages,
+                    recognitionLevel: .accurate,
+                    automaticallyDetectsLanguage: automaticallyDetectsLanguage
+                )
+            } catch {
+                // Keep the empty fast result: the pipeline's empty-text handling decides
+                // whether to leave the clipboard alone, and a failure notification here
+                // would contradict a fast attempt that did succeed.
+                logger.error("Vision accurate-level escalation failed: \(error.localizedDescription, privacy: .public); keeping the empty fast-level result")
+            }
         }
 
         if preferences.ignoreLineBreaks {
