@@ -198,6 +198,7 @@ public class TRex: NSObject {
         if !shouldEnable {
             llmEngine = nil
             llmPostProcessor = nil
+            OCRManager.shared.unregisterEngine(identifier: "llm")
             return
         }
 
@@ -219,6 +220,7 @@ public class TRex: NSObject {
             }
         } else {
             llmEngine = nil
+            OCRManager.shared.unregisterEngine(identifier: "llm")
         }
 
         // Create post-processor if enabled
@@ -789,14 +791,10 @@ public class TRex: NSObject {
 
         let useTesseract = preferences.tesseractEnabled && !preferences.tesseractLanguages.isEmpty
 
-        // If automatic detection is enabled and we're not using Tesseract, use Vision directly
-        if preferences.automaticLanguageDetection && !useTesseract && ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 13 {
-            logger.info("🛤️ OCR Path: Vision with AUTOMATIC language detection")
-            let result = await performVisionOCR(cgImage: cgImage, notifyOnFailure: notifyOnFailure)
-            return await recoverEmptyOCRResult(result, cgImage: cgImage, languages: languages, attemptedEngineID: "vision")
-        }
-
-        // If LLM OCR is enabled and available, use it
+        // LLM OCR replaces every other engine while it is enabled. It recognizes any
+        // language itself, so automatic language detection (a Vision feature) must not
+        // silently take the capture away from it; it still shapes the Vision fallback
+        // because `languages` is empty when automatic detection is on.
         if preferences.llmEnabled && preferences.llmEnableOCR, let llmEngine = llmEngine {
             logger.info("🛤️ OCR Path: Using LLM OCR engine")
             let processingState = llmProcessingState
@@ -804,6 +802,13 @@ public class TRex: NSObject {
             let result = await performOCR(with: llmEngine, cgImage: cgImage, languages: languages, notifyOnFailure: notifyOnFailure)
             processingState.set(false)
             return await recoverEmptyOCRResult(result, cgImage: cgImage, languages: languages, attemptedEngineID: llmEngine.identifier)
+        }
+
+        // If automatic detection is enabled and we're not using Tesseract, use Vision directly
+        if preferences.automaticLanguageDetection && !useTesseract && ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 13 {
+            logger.info("🛤️ OCR Path: Vision with AUTOMATIC language detection")
+            let result = await performVisionOCR(cgImage: cgImage, notifyOnFailure: notifyOnFailure)
+            return await recoverEmptyOCRResult(result, cgImage: cgImage, languages: languages, attemptedEngineID: "vision")
         }
 
         // If Tesseract is disabled, only use Vision
@@ -846,6 +851,13 @@ public class TRex: NSObject {
         // attempt (and could contradict an already-posted failure notification).
         guard let result else { return nil }
         if !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return result
+        }
+
+        // An empty LLM answer is governed by the same setting as a failed one: with the
+        // built-in fallback off, Tesseract must not read the capture either.
+        if attemptedEngineID == "llm", !preferences.llmFallbackToBuiltIn {
+            logger.warning("⚠️ LLM OCR returned no text and the built-in fallback is disabled")
             return result
         }
 
@@ -953,6 +965,16 @@ public class TRex: NSObject {
 
             return result
         } catch TimeoutError.timedOut {
+            guard Self.shouldFallBackToVision(
+                afterEngineIdentifier: engine.identifier,
+                llmFallbackToBuiltIn: preferences.llmFallbackToBuiltIn
+            ) else {
+                logger.error("⏱️ \(engine.name, privacy: .public) timed out after \(budget, privacy: .public)s and built-in fallback is disabled")
+                if notifyOnFailure {
+                    notifyOCRFailure(TimeoutError.timedOut)
+                }
+                return nil
+            }
             let recoveryLevel = Self.recoveryLevel(
                 afterTimingOutEngineIdentifier: engine.identifier,
                 automaticallyDetectsLanguage: preferences.automaticLanguageDetection
@@ -966,6 +988,16 @@ public class TRex: NSObject {
             )
         } catch {
             logger.error("❌ \(engine.name, privacy: .public) failed with error: \(error.localizedDescription, privacy: .public)")
+            guard Self.shouldFallBackToVision(
+                afterEngineIdentifier: engine.identifier,
+                llmFallbackToBuiltIn: preferences.llmFallbackToBuiltIn
+            ) else {
+                logger.error("⛔️ Falling back to Vision is disabled for LLM OCR; reporting the failure")
+                if notifyOnFailure {
+                    notifyOCRFailure(error)
+                }
+                return nil
+            }
             logger.error("  → Falling back to Vision")
             return await performVisionOCR(cgImage: cgImage, excludingEngineIdentifier: engine.identifier, notifyOnFailure: notifyOnFailure)
         }
@@ -1018,6 +1050,20 @@ public class TRex: NSObject {
     ) -> VNRequestTextRecognitionLevel {
         guard engineIdentifier == "vision" || engineIdentifier == "llm" else { return .accurate }
         return automaticallyDetectsLanguage ? .accurate : .fast
+    }
+
+    /// Decide whether a failed primary attempt may run Apple Vision.
+    ///
+    /// LLM OCR owns every capture while it is enabled, so Settings → AI's "fall back to
+    /// built-in OCR" decides between Apple Vision and a reported failure. Every other
+    /// engine keeps its Vision fallback. `recognizeImage` and the Settings copy both rely
+    /// on this: without it the LLM toggle's promise and the row shown in General disagree
+    /// with what actually recognizes the text.
+    nonisolated static func shouldFallBackToVision(
+        afterEngineIdentifier engineIdentifier: String,
+        llmFallbackToBuiltIn: Bool
+    ) -> Bool {
+        engineIdentifier != "llm" || llmFallbackToBuiltIn
     }
 
     /// Upper bound for a single Vision recognition attempt. Vision can stall while the
@@ -1355,6 +1401,44 @@ public class TRex: NSObject {
         }
     }
 
+}
+
+// MARK: - Engine Selection
+
+/// The OCR engine a capture will use with the current settings.
+///
+/// The engine is implied by the Tesseract and LLM toggles rather than chosen explicitly,
+/// so this mirrors the routing in `recognizeImage` and lets the UI show the resulting
+/// choice instead of making users trace three separate settings.
+public enum ActiveOCREngine: Equatable, Sendable {
+    case appleVision
+    case tesseract
+    case llm
+}
+
+extension TRex {
+    /// Mirror of `recognizeImage`'s routing, restricted to what the settings decide.
+    public nonisolated static func activeOCREngine(
+        tesseractEnabled: Bool,
+        tesseractLanguagesConfigured: Bool,
+        llmOCRConfigured: Bool,
+        automaticLanguageDetection: Bool
+    ) -> ActiveOCREngine {
+        let useTesseract = tesseractEnabled && tesseractLanguagesConfigured
+        // LLM OCR replaces every engine while it is enabled; it recognizes every
+        // language itself.
+        if llmOCRConfigured {
+            return .llm
+        }
+        // Automatic detection is a Vision feature and only applies without Tesseract.
+        if automaticLanguageDetection, !useTesseract {
+            return .appleVision
+        }
+        if !useTesseract {
+            return .appleVision
+        }
+        return .tesseract
+    }
 }
 
 // MARK: Notifications

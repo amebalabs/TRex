@@ -119,6 +119,17 @@ public final class OCRManager: Sendable {
         }
     }
 
+    /// Remove an engine that is no longer configured.
+    ///
+    /// Recreating an engine replaces it by identifier, but a disabled engine would otherwise
+    /// stay registered and keep winning `findEngine(for:)` — a capture could then run an
+    /// engine the user has turned off.
+    public func unregisterEngine(identifier: String) {
+        _engines.withLock { engines in
+            engines.removeAll { $0.identifier == identifier }
+        }
+    }
+
     public func findEngine(for languages: [String]) -> OCREngine? {
         _engines.withLock { engines in
             // Find the first engine that supports all requested languages
