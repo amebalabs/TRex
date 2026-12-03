@@ -750,6 +750,16 @@ public class TRex: NSObject {
             )
         }
 
+        guard let result = await recognizeTextWithConfiguredEngine(cgImage, notifyOnFailure: notifyOnFailure) else {
+            return nil
+        }
+        return Self.applyingLineBreakPreference(to: result, ignoreLineBreaks: preferences.ignoreLineBreaks)
+    }
+
+    /// Select an OCR engine from the current settings and recognize the text in `cgImage`.
+    /// Text-shaping preferences such as "Ignore Line Breaks" are applied by the caller, after
+    /// routing, so every engine and every engine-internal fallback produces the same output.
+    private func recognizeTextWithConfiguredEngine(_ cgImage: CGImage, notifyOnFailure: Bool) async -> OCRResult? {
         logger.info("📝 No QR code detected, proceeding with text recognition")
         logger.info("⚙️ Current settings:")
         logger.info("  → Tesseract enabled: \(self.preferences.tesseractEnabled, privacy: .public)")
@@ -878,6 +888,17 @@ public class TRex: NSObject {
             return fallback
         }
         return original ?? fallback
+    }
+
+    /// Apply the "Ignore Line Breaks" preference to a recognized result.
+    ///
+    /// This runs once, after engine routing, so Vision, Tesseract and LLM results — and the
+    /// Vision fallback that `LLMOCREngine` runs internally when the network is unavailable —
+    /// all honour the setting (issue #119). QR payloads bypass it: they are exact data, not
+    /// recognized text.
+    nonisolated static func applyingLineBreakPreference(to result: OCRResult, ignoreLineBreaks: Bool) -> OCRResult {
+        guard ignoreLineBreaks else { return result }
+        return result.with(text: result.text.replacingOccurrences(of: "\n", with: " "))
     }
 
 
@@ -1081,9 +1102,6 @@ public class TRex: NSObject {
             }
         }
 
-        if preferences.ignoreLineBreaks {
-            result = result.with(text: result.text.replacingOccurrences(of: "\n", with: " "))
-        }
         result = result.with(sourceImage: cgImage)
         // An empty result is carried forward (not nil) so the empty-OCR recovery
         // and document/table recognition can still inspect the captured image;
