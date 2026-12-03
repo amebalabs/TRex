@@ -232,6 +232,13 @@ public class TRex: NSObject {
     }
 
     private func createLLMConfiguration() -> LLMConfiguration {
+        Self.makeLLMConfiguration(from: preferences)
+    }
+
+    /// Build the provider-layer configuration from preferences. The key and model
+    /// preferences already belong to the selected provider, so a key entered for one
+    /// provider is never handed to another (issue #120).
+    static func makeLLMConfiguration(from preferences: Preferences) -> LLMConfiguration {
         // Parse OCR provider
         let ocrProviderType: LLMProviderType
         switch preferences.llmOCRProvider {

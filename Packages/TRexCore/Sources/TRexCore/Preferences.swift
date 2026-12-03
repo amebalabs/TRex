@@ -1,11 +1,20 @@
 import Cocoa
 import Combine
+import OSLog
 import SwiftUI
 
 public class Preferences: ObservableObject {
     public nonisolated(unsafe) static let shared = Preferences()
     static let suiteName = "X93LWC49WV.TRex.preferences"
     nonisolated(unsafe) static let userDefaults = UserDefaults(suiteName: suiteName)!
+    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.ameba.TRex", category: "Preferences")
+
+    /// Keychain storage for LLM API keys; UserDefaults never holds them.
+    let apiKeyStore: APIKeyStore
+
+    /// Set while the published key and model are being swapped for a newly selected
+    /// provider, so their observers do not write the swapped-in values back.
+    private var isLoadingLLMCredentials = false
 
     enum PreferencesKeys: String {
         case CaptureSound
@@ -29,13 +38,21 @@ public class Preferences: ObservableObject {
         case IncludeBetaUpdates
         case LLMEnabled
         case LLMOCRProvider
+        /// Legacy: single plain-text key shared by every provider. Read once by
+        /// `migrateLegacyLLMSettings`, then removed.
         case LLMOCRAPIKey
         case LLMOCRCustomEndpoint
         case LLMPostProcessProvider
+        /// Legacy, see `LLMOCRAPIKey`.
         case LLMPostProcessAPIKey
         case LLMPostProcessCustomEndpoint
+        /// Legacy: single model name shared by every provider; migrated into `LLMOCRModels`.
         case LLMOCRModel
+        /// Legacy, see `LLMOCRModel`.
         case LLMPostProcessModel
+        /// Model name per provider, keyed by provider name.
+        case LLMOCRModels
+        case LLMPostProcessModels
         case LLMEnableOCR
         case LLMEnablePostProcessing
         case LLMOCRPrompt
@@ -215,15 +232,20 @@ public class Preferences: ObservableObject {
         }
     }
 
+    /// Selecting a provider swaps `llmOCRAPIKey` and `llmOCRModel` to the values stored
+    /// for that provider, so a key or model entered for one provider never reaches another.
     @Published public var llmOCRProvider: String {
         didSet {
             Preferences.setValue(value: llmOCRProvider, key: .LLMOCRProvider)
+            loadLLMCredentials(for: .ocr)
         }
     }
 
+    /// API key for the provider currently selected for LLM OCR. Stored in the keychain,
+    /// one item per provider.
     @Published public var llmOCRAPIKey: String {
         didSet {
-            Preferences.setValue(value: llmOCRAPIKey, key: .LLMOCRAPIKey)
+            storeLLMAPIKey(llmOCRAPIKey, feature: .ocr)
         }
     }
 
@@ -233,15 +255,19 @@ public class Preferences: ObservableObject {
         }
     }
 
+    /// See `llmOCRProvider`.
     @Published public var llmPostProcessProvider: String {
         didSet {
             Preferences.setValue(value: llmPostProcessProvider, key: .LLMPostProcessProvider)
+            loadLLMCredentials(for: .postProcess)
         }
     }
 
+    /// API key for the provider currently selected for post-processing. Stored in the
+    /// keychain, one item per provider.
     @Published public var llmPostProcessAPIKey: String {
         didSet {
-            Preferences.setValue(value: llmPostProcessAPIKey, key: .LLMPostProcessAPIKey)
+            storeLLMAPIKey(llmPostProcessAPIKey, feature: .postProcess)
         }
     }
 
@@ -251,15 +277,17 @@ public class Preferences: ObservableObject {
         }
     }
 
+    /// Model for the provider currently selected for LLM OCR. Stored per provider.
     @Published public var llmOCRModel: String {
         didSet {
-            Preferences.setValue(value: llmOCRModel, key: .LLMOCRModel)
+            storeLLMModel(llmOCRModel, feature: .ocr)
         }
     }
 
+    /// Model for the provider currently selected for post-processing. Stored per provider.
     @Published public var llmPostProcessModel: String {
         didSet {
-            Preferences.setValue(value: llmPostProcessModel, key: .LLMPostProcessModel)
+            storeLLMModel(llmPostProcessModel, feature: .postProcess)
         }
     }
 
@@ -359,7 +387,8 @@ public class Preferences: ObservableObject {
         }
     }
 
-    init() {
+    init(apiKeyStore: APIKeyStore = APIKeyStore()) {
+        self.apiKeyStore = apiKeyStore
         needsOnboarding = Preferences.getValue(key: .NeedsOnboarding) as? Bool ?? true
         captureSound = Preferences.getValue(key: .CaptureSound) as? Bool ?? true
         resultNotification = Preferences.getValue(key: .ResultNotification) as? Bool ?? false
@@ -425,19 +454,32 @@ public class Preferences: ObservableObject {
         tesseractPath = Preferences.getValue(key: .TesseractPath) as? String ?? ""
         includeBetaUpdates = Preferences.getValue(key: .IncludeBetaUpdates) as? Bool ?? false
         llmEnabled = Preferences.getValue(key: .LLMEnabled) as? Bool ?? false
-        llmOCRProvider = Preferences.getValue(key: .LLMOCRProvider) as? String ?? "OpenAI"
-        llmOCRAPIKey = Preferences.getValue(key: .LLMOCRAPIKey) as? String ?? ""
+        let ocrProvider = Preferences.getValue(key: .LLMOCRProvider) as? String ?? "OpenAI"
+        llmOCRProvider = ocrProvider
         llmOCRCustomEndpoint = Preferences.getValue(key: .LLMOCRCustomEndpoint) as? String ?? ""
         let storedPostProcessProvider = Preferences.getValue(key: .LLMPostProcessProvider) as? String ?? "OpenAI"
+        let postProcessProvider: String
         if storedPostProcessProvider == "Apple", #unavailable(macOS 26.0) {
-            llmPostProcessProvider = "OpenAI"
+            postProcessProvider = "OpenAI"
         } else {
-            llmPostProcessProvider = storedPostProcessProvider
+            postProcessProvider = storedPostProcessProvider
         }
-        llmPostProcessAPIKey = Preferences.getValue(key: .LLMPostProcessAPIKey) as? String ?? ""
+        llmPostProcessProvider = postProcessProvider
         llmPostProcessCustomEndpoint = Preferences.getValue(key: .LLMPostProcessCustomEndpoint) as? String ?? ""
-        llmOCRModel = Preferences.getValue(key: .LLMOCRModel) as? String ?? "gpt-4.1-mini"
-        llmPostProcessModel = Preferences.getValue(key: .LLMPostProcessModel) as? String ?? "gpt-4.1-mini"
+        // Keys and models live per provider; older versions kept one plain-text key and
+        // one model per feature, so move those first (issue #120).
+        if BundleIdentifiers.isCLI {
+            // The CLI never calls a language model. Reading the app's keychain items from a
+            // differently signed binary would prompt for keychain access on every run.
+            llmOCRAPIKey = ""
+            llmPostProcessAPIKey = ""
+        } else {
+            Preferences.migrateLegacyLLMSettings(apiKeyStore: apiKeyStore)
+            llmOCRAPIKey = Preferences.readAPIKey(from: apiKeyStore, feature: .ocr, provider: ocrProvider)
+            llmPostProcessAPIKey = Preferences.readAPIKey(from: apiKeyStore, feature: .postProcess, provider: postProcessProvider)
+        }
+        llmOCRModel = Preferences.storedModel(feature: .ocr, provider: ocrProvider)
+        llmPostProcessModel = Preferences.storedModel(feature: .postProcess, provider: postProcessProvider)
         llmEnableOCR = Preferences.getValue(key: .LLMEnableOCR) as? Bool ?? false
         llmEnablePostProcessing = Preferences.getValue(key: .LLMEnablePostProcessing) as? Bool ?? false
         llmOCRPrompt = Preferences.getValue(key: .LLMOCRPrompt) as? String ?? "Extract all visible text from this image. Preserve the layout and formatting as much as possible. Return only the extracted text without any additional commentary."
@@ -466,6 +508,11 @@ public class Preferences: ObservableObject {
 
     static func removeAll() {
         userDefaults.removePersistentDomain(forName: suiteName)
+        do {
+            try shared.apiKeyStore.removeAll()
+        } catch {
+            logger.error("Failed to remove LLM API keys from the keychain: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     private static func setValue(value: Any?, key: PreferencesKeys) {
@@ -475,8 +522,137 @@ public class Preferences: ObservableObject {
     private static func getValue(key: PreferencesKeys) -> Any? {
         userDefaults.value(forKey: key.rawValue)
     }
-    
+
     private static func removeValue(key: PreferencesKeys) {
         userDefaults.removeObject(forKey: key.rawValue)
+    }
+
+    // MARK: - LLM credentials and models, per provider (issue #120)
+
+    private func provider(for feature: LLMFeature) -> String {
+        switch feature {
+        case .ocr: return llmOCRProvider
+        case .postProcess: return llmPostProcessProvider
+        }
+    }
+
+    /// Swap the published key and model to the ones stored for the feature's current provider.
+    private func loadLLMCredentials(for feature: LLMFeature) {
+        isLoadingLLMCredentials = true
+        defer { isLoadingLLMCredentials = false }
+        let provider = provider(for: feature)
+        let key = Self.readAPIKey(from: apiKeyStore, feature: feature, provider: provider)
+        let model = Self.storedModel(feature: feature, provider: provider)
+        switch feature {
+        case .ocr:
+            llmOCRAPIKey = key
+            llmOCRModel = model
+        case .postProcess:
+            llmPostProcessAPIKey = key
+            llmPostProcessModel = model
+        }
+    }
+
+    private func storeLLMAPIKey(_ key: String, feature: LLMFeature) {
+        guard !isLoadingLLMCredentials else { return }
+        let provider = provider(for: feature)
+        do {
+            try apiKeyStore.setKey(key, feature: feature, provider: provider)
+        } catch {
+            Self.logger.error("Failed to store the \(feature.rawValue, privacy: .public) API key for \(provider, privacy: .public) in the keychain: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func storeLLMModel(_ model: String, feature: LLMFeature) {
+        guard !isLoadingLLMCredentials else { return }
+        Self.storeModel(model, feature: feature, provider: provider(for: feature))
+    }
+
+    /// The model to start with for a provider that has none configured yet. Custom servers
+    /// and Apple name their own models, so they start empty.
+    public static func defaultModel(for provider: String) -> String {
+        switch provider {
+        case "OpenAI": return "gpt-4.1-mini"
+        case "Anthropic": return "claude-sonnet-4-5-20250929"
+        default: return ""
+        }
+    }
+
+    static func modelsKey(for feature: LLMFeature) -> PreferencesKeys {
+        feature == .ocr ? .LLMOCRModels : .LLMPostProcessModels
+    }
+
+    static func storedModel(feature: LLMFeature, provider: String, defaults: UserDefaults = userDefaults) -> String {
+        let models = defaults.dictionary(forKey: modelsKey(for: feature).rawValue) as? [String: String] ?? [:]
+        return models[provider] ?? defaultModel(for: provider)
+    }
+
+    static func storeModel(_ model: String, feature: LLMFeature, provider: String, defaults: UserDefaults = userDefaults) {
+        var models = defaults.dictionary(forKey: modelsKey(for: feature).rawValue) as? [String: String] ?? [:]
+        models[provider] = model
+        defaults.set(models, forKey: modelsKey(for: feature).rawValue)
+    }
+
+    /// The stored key, or an empty string. A keychain failure is logged and treated as
+    /// "no key" so the app keeps running; the provider then reports a missing key.
+    static func readAPIKey(from store: APIKeyStore, feature: LLMFeature, provider: String) -> String {
+        do {
+            return try store.key(feature: feature, provider: provider) ?? ""
+        } catch {
+            logger.error("Failed to read the \(feature.rawValue, privacy: .public) API key for \(provider, privacy: .public) from the keychain: \(error.localizedDescription, privacy: .public)")
+            return ""
+        }
+    }
+
+    /// Which provider a key from the single legacy field belongs to.
+    ///
+    /// The legacy field was shared by every provider, so a user who entered an OpenAI or
+    /// Anthropic key and then selected Custom had that key sent to the custom server. A
+    /// hosted provider that is currently selected owns the key. Under Custom or Apple the
+    /// key's prefix identifies its real owner; a key with no known prefix stays with the
+    /// current provider, since the user may have entered it for that server on purpose.
+    static func inferredProvider(forLegacyKey key: String, currentProvider: String) -> String {
+        guard currentProvider == "Custom" || currentProvider == "Apple" else {
+            return currentProvider
+        }
+        if key.hasPrefix("sk-ant-") {
+            return "Anthropic"
+        }
+        if key.hasPrefix("sk-") {
+            return "OpenAI"
+        }
+        return currentProvider
+    }
+
+    /// Move each feature's legacy plain-text API key into the keychain and its single model
+    /// name into the per-provider table. The legacy values are removed once moved; a
+    /// keychain failure keeps the legacy key in place so the next launch retries.
+    static func migrateLegacyLLMSettings(defaults: UserDefaults = userDefaults, apiKeyStore: APIKeyStore) {
+        for feature in LLMFeature.allCases {
+            let providerKey: PreferencesKeys = feature == .ocr ? .LLMOCRProvider : .LLMPostProcessProvider
+            let legacyAPIKeyKey: PreferencesKeys = feature == .ocr ? .LLMOCRAPIKey : .LLMPostProcessAPIKey
+            let legacyModelKey: PreferencesKeys = feature == .ocr ? .LLMOCRModel : .LLMPostProcessModel
+            let provider = defaults.string(forKey: providerKey.rawValue) ?? "OpenAI"
+
+            if let legacyKey = defaults.string(forKey: legacyAPIKeyKey.rawValue) {
+                let owner = inferredProvider(forLegacyKey: legacyKey, currentProvider: provider)
+                do {
+                    if !legacyKey.isEmpty, try apiKeyStore.key(feature: feature, provider: owner) == nil {
+                        try apiKeyStore.setKey(legacyKey, feature: feature, provider: owner)
+                    }
+                    defaults.removeObject(forKey: legacyAPIKeyKey.rawValue)
+                } catch {
+                    logger.error("Failed to move the \(feature.rawValue, privacy: .public) API key for \(owner, privacy: .public) into the keychain; keeping the legacy value for the next launch: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+
+            if let legacyModel = defaults.string(forKey: legacyModelKey.rawValue) {
+                let models = defaults.dictionary(forKey: modelsKey(for: feature).rawValue) as? [String: String] ?? [:]
+                if !legacyModel.isEmpty, models[provider] == nil {
+                    storeModel(legacyModel, feature: feature, provider: provider, defaults: defaults)
+                }
+                defaults.removeObject(forKey: legacyModelKey.rawValue)
+            }
+        }
     }
 }
