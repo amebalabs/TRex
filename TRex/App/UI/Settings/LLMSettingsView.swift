@@ -303,6 +303,10 @@ private struct ProviderConfigSection: View {
                                 .font(.system(size: 11))
                                 .foregroundColor(.secondary)
                         }
+
+                        Text("Stored in your keychain. Each provider keeps its own key and model.")
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
                     }
                 }
             }
