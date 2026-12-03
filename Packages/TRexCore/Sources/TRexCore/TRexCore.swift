@@ -734,7 +734,7 @@ public class TRex: NSObject {
         logger.info("📐 Image loaded: \(cgImage.width, privacy: .public)x\(cgImage.height, privacy: .public)")
 
         // Always check for QR codes first
-        let text = parseQR(image: cgImage)
+        let text = await parseQR(image: cgImage)
         guard text.isEmpty else {
             logger.info("📱 QR code detected, result length: \(text.count, privacy: .public)")
             if preferences.autoOpenQRCodeURL {
@@ -881,11 +881,28 @@ public class TRex: NSObject {
     }
 
 
+    /// Budget for a first recognition attempt on an on-device engine.
+    private static let primaryOCRTimeout: TimeInterval = 5.0
+
+    /// Budget for a first LLM OCR attempt.
+    ///
+    /// A remote vision request uploads the capture, waits for inference and runs a
+    /// connectivity probe first, so the 5s on-device budget abandons every cloud request
+    /// and hands the capture to Apple Vision — silently replacing the engine the user
+    /// selected. Matches `fallbackOCRTimeout`.
+    private static let llmOCRTimeout: TimeInterval = 30.0
+
     private func performOCR(with engine: OCREngine, cgImage: CGImage, languages: [String], notifyOnFailure: Bool = true) async -> OCRResult? {
         logger.info("🔧 performOCR called with engine: \(engine.name, privacy: .public)")
+        let budget = Self.ocrAttemptBudget(
+            forEngineIdentifier: engine.identifier,
+            visionTimeout: Self.visionOCRTimeout,
+            llmTimeout: Self.llmOCRTimeout,
+            tesseractTimeout: Self.fallbackOCRTimeout,
+            defaultTimeout: Self.primaryOCRTimeout
+        )
         do {
-            // Use timeout utility for 5 second timeout
-            var result = try await withTimeout(seconds: 5.0) {
+            var result = try await withTimeout(seconds: budget) {
                 try await engine.recognizeText(
                     in: cgImage,
                     languages: languages,
@@ -908,13 +925,71 @@ public class TRex: NSObject {
 
             return result
         } catch TimeoutError.timedOut {
-            logger.error("⏱️ OCR timed out after 5 seconds, falling back to Vision")
-            return await performVisionOCR(cgImage: cgImage, excludingEngineIdentifier: engine.identifier, notifyOnFailure: notifyOnFailure)
+            let recoveryLevel = Self.recoveryLevel(
+                afterTimingOutEngineIdentifier: engine.identifier,
+                automaticallyDetectsLanguage: preferences.automaticLanguageDetection
+            )
+            logger.error("⏱️ \(engine.name, privacy: .public) timed out after \(budget, privacy: .public)s; retrying with Apple Vision at \(recoveryLevel == .accurate ? "accurate" : "fast", privacy: .public) level")
+            return await performVisionOCR(
+                cgImage: cgImage,
+                excludingEngineIdentifier: engine.identifier,
+                notifyOnFailure: notifyOnFailure,
+                startingAt: recoveryLevel
+            )
         } catch {
             logger.error("❌ \(engine.name, privacy: .public) failed with error: \(error.localizedDescription, privacy: .public)")
             logger.error("  → Falling back to Vision")
             return await performVisionOCR(cgImage: cgImage, excludingEngineIdentifier: engine.identifier, notifyOnFailure: notifyOnFailure)
         }
+    }
+
+    /// Time budget for the first recognition attempt on `engineIdentifier`.
+    ///
+    /// `visionOCRTimeout` bounds a Vision recognition everywhere else (`recognizeWithVision`);
+    /// the call here is not wrapped a second time, so this is its only bound. A shorter cap
+    /// would abandon a request that was about to succeed — and immediately start a second,
+    /// competing one — which is exactly the 5–15 second delay reported in issue #115.
+    ///
+    /// LLM OCR gets its own, much longer budget: a stalled cloud request is not a
+    /// failure the user asked to trade for Apple Vision.
+    ///
+    /// Tesseract legitimately takes longer than Vision on large captures, and its
+    /// languages are the reason the user enabled it; cutting it off at the on-device
+    /// default would hand the capture to Vision with the wrong language.
+    nonisolated static func ocrAttemptBudget(
+        forEngineIdentifier engineIdentifier: String,
+        visionTimeout: TimeInterval,
+        llmTimeout: TimeInterval,
+        tesseractTimeout: TimeInterval,
+        defaultTimeout: TimeInterval
+    ) -> TimeInterval {
+        switch engineIdentifier {
+        case "vision": return visionTimeout
+        case "llm": return llmTimeout
+        case "tesseract": return tesseractTimeout
+        default: return defaultTimeout
+        }
+    }
+
+    /// Which recognition level to start at after an engine times out.
+    ///
+    /// Repeating the level that just stalled leaves two Vision requests competing for the
+    /// Neural Engine. Vision stalls inside its accurate model, so recovery starts at the
+    /// fast level — unless the input language is unknown, where the fast model cannot be
+    /// trusted (issues #106/#111). That automatic-detection case still re-issues the level
+    /// that stalled; it is accepted because an unreadable fast-model result is worse, and
+    /// the retry stays bounded by the same attempt budget as any other Vision attempt.
+    ///
+    /// An LLM OCR timeout follows the same rule. `LLMOCREngine` falls back to Vision
+    /// internally when the provider fails, so by the time its budget expires the accurate
+    /// model may already be the thing that stalled; either way the user has waited the
+    /// full remote budget and a fast attempt is the quickest way to deliver text.
+    nonisolated static func recoveryLevel(
+        afterTimingOutEngineIdentifier engineIdentifier: String,
+        automaticallyDetectsLanguage: Bool
+    ) -> VNRequestTextRecognitionLevel {
+        guard engineIdentifier == "vision" || engineIdentifier == "llm" else { return .accurate }
+        return automaticallyDetectsLanguage ? .accurate : .fast
     }
 
     /// Upper bound for a single Vision recognition attempt. Vision can stall while the
@@ -926,32 +1001,55 @@ public class TRex: NSObject {
     /// Tesseract engines can legitimately take longer than Vision.
     private static let fallbackOCRTimeout: TimeInterval = 30.0
 
-    private func performVisionOCR(cgImage: CGImage, excludingEngineIdentifier: String? = nil, notifyOnFailure: Bool = true) async -> OCRResult? {
-        logger.info("🔧 performVisionOCR called")
+    private func performVisionOCR(
+        cgImage: CGImage,
+        excludingEngineIdentifier: String? = nil,
+        notifyOnFailure: Bool = true,
+        startingAt level: VNRequestTextRecognitionLevel = .accurate
+    ) async -> OCRResult? {
+        logger.info("🔧 performVisionOCR called (starting at \(level == .accurate ? "accurate" : "fast", privacy: .public) level)")
         let automaticallyDetectsLanguage = preferences.automaticLanguageDetection
         let languages = automaticallyDetectsLanguage
             ? []
             : [LanguageCodeMapper.standardize(preferences.recognitionLanguageCode)]
 
         var result: OCRResult
+        // Set when the recovery attempt itself succeeded with no text. The fast model
+        // covers fewer scripts than the accurate one (issue #106), so only that result is
+        // worth a second look — a fast result that merely followed an accurate failure is
+        // not, because the accurate model has just run.
+        var escalateAfterFastResult = false
         do {
             result = try await recognizeWithVision(
                 cgImage: cgImage,
                 languages: languages,
-                recognitionLevel: .accurate,
+                recognitionLevel: level,
                 automaticallyDetectsLanguage: automaticallyDetectsLanguage
             )
+            escalateAfterFastResult = Self.shouldEscalateToAccurate(
+                after: level,
+                recognizedText: result.text
+            )
         } catch {
-            logger.error("Vision OCR failed: \(error.localizedDescription, privacy: .public); retrying at fast recognition level")
+            // One attempt per level inside this method: if the level we started with
+            // failed (or stalled), try the other one. Starting at `.fast` after an
+            // accurate stall keeps the wait to a single accurate attempt; if the fast
+            // model cannot handle these languages, the accurate model gets one more try.
+            // (A caller that already spent its own primary attempt, such as
+            // `performOCR`, adds one more request on top of these.)
+            let alternateLevel: VNRequestTextRecognitionLevel = level == .accurate ? .fast : .accurate
+            logger.error(
+                "Vision \(level == .accurate ? "accurate" : "fast", privacy: .public) recognition failed: \(error.localizedDescription, privacy: .public); retrying at \(alternateLevel == .accurate ? "accurate" : "fast", privacy: .public) level"
+            )
             do {
                 result = try await recognizeWithVision(
                     cgImage: cgImage,
                     languages: languages,
-                    recognitionLevel: .fast,
+                    recognitionLevel: alternateLevel,
                     automaticallyDetectsLanguage: automaticallyDetectsLanguage
                 )
             } catch {
-                logger.error("Vision fast-level retry failed: \(error.localizedDescription, privacy: .public)")
+                logger.error("Vision fallback recognition failed: \(error.localizedDescription, privacy: .public)")
                 return await recoverFromVisionFailure(
                     cgImage: cgImage,
                     languages: languages,
@@ -959,6 +1057,27 @@ public class TRex: NSObject {
                     notifyOnFailure: notifyOnFailure,
                     underlyingError: error
                 )
+            }
+        }
+
+        // A stall recovered at the fast level can come back empty for scripts the fast
+        // model does not cover. An empty result is not an error, so the alternate-level
+        // retry above would not run and the clipboard would stay untouched; give the
+        // accurate model one bounded chance to find the text.
+        if escalateAfterFastResult {
+            logger.warning("⚠️ Vision fast-level recovery found no text; retrying at the accurate level")
+            do {
+                result = try await recognizeWithVision(
+                    cgImage: cgImage,
+                    languages: languages,
+                    recognitionLevel: .accurate,
+                    automaticallyDetectsLanguage: automaticallyDetectsLanguage
+                )
+            } catch {
+                // Keep the empty fast result: the pipeline's empty-text handling decides
+                // whether to leave the clipboard alone, and a failure notification here
+                // would contradict a fast attempt that did succeed.
+                logger.error("Vision accurate-level escalation failed: \(error.localizedDescription, privacy: .public); keeping the empty fast-level result")
             }
         }
 
@@ -977,6 +1096,16 @@ public class TRex: NSObject {
             detectAndOpenURL(text: result.text)
         }
         return result
+    }
+
+    /// Recovery starts at the fast level after a Vision stall. The fast model covers fewer
+    /// scripts than the accurate one, so an empty result there means "look again with the
+    /// accurate model" rather than "this image has no text".
+    nonisolated static func shouldEscalateToAccurate(
+        after attemptLevel: VNRequestTextRecognitionLevel,
+        recognizedText: String
+    ) -> Bool {
+        attemptLevel == .fast && recognizedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Run a single bounded Vision recognition attempt.
@@ -1098,6 +1227,41 @@ public class TRex: NSObject {
             return
         }
 
+        // Deliver the result first. Notifications and the history thumbnail encode
+        // (JPEG of the captured image) are optional side effects; running them ahead
+        // of the clipboard left the previous contents in place for the whole delay
+        // the user was already complaining about (issue #115).
+        if Self.shouldRouteToAutomation(
+            mode: currentInvocationMode,
+            autoOpenProvidedURL: preferences.autoOpenProvidedURL,
+            autoRunShortcut: preferences.autoRunShortcut
+        ) {
+            if #available(macOS 12, *) {
+                // run shortcuts
+                ShortcutsManager.shared.runShortcut(inputText: text)
+            }
+            var automationText = text
+
+            if preferences.autoOpenProvidedURLAddNewLine {
+                automationText.append("\n")
+            }
+            if case let urlStr = preferences.autoOpenProvidedURL.replacingOccurrences(of: "{text}", with: automationText.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""),
+               let url = URL(string: urlStr)
+            {
+                NSWorkspace.shared.open(url)
+            }
+        } else {
+            let wroteToClipboard = Self.emitCaptureOutput(
+                text,
+                isCLI: BundleIdentifiers.isCLI,
+                writeToClipboard: { PasteboardWriter.replaceString($0) },
+                printLine: { print($0) }
+            )
+            if !wroteToClipboard {
+                logger.error("❌ Failed to write OCR text to the clipboard")
+            }
+        }
+
         showNotification(text: text)
 
         // Save to capture history (GUI only)
@@ -1108,41 +1272,6 @@ public class TRex: NSObject {
                 maxEntries: preferences.captureHistoryMaxEntries
             )
         }
-
-        // Choose between automation and clipboard
-        guard Self.shouldRouteToAutomation(
-            mode: currentInvocationMode,
-            autoOpenProvidedURL: preferences.autoOpenProvidedURL,
-            autoRunShortcut: preferences.autoRunShortcut
-        ) else {
-            let wroteToClipboard = Self.emitCaptureOutput(
-                text,
-                isCLI: BundleIdentifiers.isCLI,
-                writeToClipboard: { PasteboardWriter.replaceString($0) },
-                printLine: { print($0) }
-            )
-            if !wroteToClipboard {
-                logger.error("❌ Failed to write OCR text to the clipboard")
-            }
-            return
-        }
-
-        if #available(macOS 12, *) {
-            // run shortcuts
-            ShortcutsManager.shared.runShortcut(inputText: text)
-        }
-        var text = text
-
-        if preferences.autoOpenProvidedURLAddNewLine {
-            text.append("\n")
-        }
-        if case let urlStr = preferences.autoOpenProvidedURL.replacingOccurrences(of: "{text}", with: text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""),
-           let url = URL(string: urlStr)
-        {
-            NSWorkspace.shared.open(url)
-        }
-
-        return
     }
 
     static func detectedURLs(in text: String) -> [URL] {
@@ -1174,8 +1303,13 @@ public class TRex: NSObject {
         }
     }
 
-    func parseQR(image: CGImage) -> String {
-        let image = CIImage(cgImage: image)
+    /// Detect a QR code payload in a captured image.
+    ///
+    /// `CIDetector` builds a Core Image context and scans the whole image. Keep that
+    /// work off the main actor so a capture never holds up the menu bar, the frozen
+    /// selection overlay, or the pasteboard write that follows recognition.
+    nonisolated static func detectQRPayload(in cgImage: CGImage) -> String {
+        let image = CIImage(cgImage: cgImage)
 
         let detector = CIDetector(ofType: CIDetectorTypeQRCode,
                                   context: nil,
@@ -1186,6 +1320,14 @@ public class TRex: NSObject {
         return features.compactMap { feature in
             (feature as? CIQRCodeFeature)?.messageString
         }.joined(separator: " ")
+    }
+
+    func parseQR(image: CGImage) async -> String {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: Self.detectQRPayload(in: image))
+            }
+        }
     }
 
 }

@@ -56,32 +56,80 @@ public enum FrozenScreenSelectionOverlay {
                 false,
                 onScreenWindowsOnly: true
             )
-            var results: [(NSScreen, CGImage)] = []
-            for display in content.displays {
-                guard let screen = NSScreen.screens.first(where: { $0.displayID == display.displayID }) else {
-                    continue
-                }
-                let filter = SCContentFilter(display: display, excludingWindows: [])
-                let config = SCStreamConfiguration()
-                config.width = display.width * Int(screen.backingScaleFactor)
-                config.height = display.height * Int(screen.backingScaleFactor)
-                config.showsCursor = false
-                config.capturesAudio = false
-                do {
-                    let image = try await SCScreenshotManager.captureImage(
-                        contentFilter: filter,
-                        configuration: config
-                    )
-                    results.append((screen, image))
-                } catch {
-                    FrozenLogger.shared.error("Screenshot failed for display \(display.displayID): \(error.localizedDescription, privacy: .public)")
-                }
+
+            // Capture every display concurrently. Sequentially, each extra monitor pushed
+            // the selection UI back by its own full-screen capture time before the user
+            // could even start dragging.
+            // Only displays with a matching NSScreen can host an overlay window, so skip
+            // the rest before spending a full-screen capture on them.
+            let displays = content.displays.enumerated().compactMap { index, display in
+                SendableDisplay(display).map { (index: index, display: $0) }
             }
-            return results
+            let captured: [(index: Int, image: CGImage)] = await withTaskGroup(of: (Int, CGImage?).self) { group in
+                for entry in displays {
+                    group.addTask { (entry.index, await captureStill(of: entry.display)) }
+                }
+
+                var images: [(index: Int, image: CGImage)] = []
+                for await (index, image) in group {
+                    if let image {
+                        images.append((index, image))
+                    }
+                }
+                // Preserve the shareable-content order regardless of completion order.
+                return images.sorted { $0.index < $1.index }
+            }
+
+            let screens = NSScreen.screens
+            return captured.compactMap { entry in
+                guard content.displays.indices.contains(entry.index) else { return nil }
+                let displayID = content.displays[entry.index].displayID
+                guard let screen = screens.first(where: { $0.displayID == displayID }) else {
+                    return nil
+                }
+                return (screen, entry.image)
+            }
         } catch {
             FrozenLogger.shared.error("SCShareableContent failed: \(error.localizedDescription, privacy: .public)")
             return []
         }
+    }
+
+    /// Take a still of a single display at its native pixel size.
+    private nonisolated static func captureStill(of display: SendableDisplay) async -> CGImage? {
+        let filter = SCContentFilter(display: display.display, excludingWindows: [])
+        let config = SCStreamConfiguration()
+        let scale = display.backingScaleFactor
+        config.width = display.display.width * Int(scale)
+        config.height = display.display.height * Int(scale)
+        config.showsCursor = false
+        config.capturesAudio = false
+        do {
+            return try await SCScreenshotManager.captureImage(
+                contentFilter: filter,
+                configuration: config
+            )
+        } catch {
+            FrozenLogger.shared.error("Screenshot failed for display \(display.display.displayID): \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+}
+
+/// `SCDisplay` is immutable display metadata; this wrapper carries it (and the backing
+/// scale resolved on the main actor) into the concurrent capture tasks. Returns nil for
+/// a display that has no `NSScreen`, which cannot be overlaid and is not worth capturing.
+private struct SendableDisplay: @unchecked Sendable {
+    let display: SCDisplay
+    let backingScaleFactor: CGFloat
+
+    @MainActor
+    init?(_ display: SCDisplay) {
+        guard let screen = NSScreen.screens.first(where: { $0.displayID == display.displayID }) else {
+            return nil
+        }
+        self.display = display
+        self.backingScaleFactor = screen.backingScaleFactor
     }
 }
 

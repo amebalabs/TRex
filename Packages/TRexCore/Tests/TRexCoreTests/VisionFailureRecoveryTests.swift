@@ -147,6 +147,115 @@ final class VisionFailureRecoveryTests: XCTestCase {
         XCTAssertTrue(result.text.contains("Привет"), "Cyrillic text should be recognized, got: \(result.text)")
     }
 
+    // MARK: - Timeout budgets (issue #115)
+
+    /// Issue #115: the primary OCR attempt was capped at 5s while Vision bounds its own
+    /// attempt at 10s. A slow-but-successful accurate request was therefore abandoned at
+    /// 5s and immediately re-run from scratch, turning a ~6s capture into 10-15s.
+    func testVisionAttemptUsesItsOwnLongerBudget() {
+        XCTAssertEqual(
+            TRex.ocrAttemptBudget(
+                forEngineIdentifier: "vision",
+                visionTimeout: 10,
+                llmTimeout: 30,
+                tesseractTimeout: 30,
+                defaultTimeout: 5
+            ),
+            10
+        )
+        XCTAssertEqual(
+            TRex.ocrAttemptBudget(
+                forEngineIdentifier: "unknown-engine",
+                visionTimeout: 10,
+                llmTimeout: 30,
+                tesseractTimeout: 30,
+                defaultTimeout: 5
+            ),
+            5
+        )
+    }
+
+    /// A remote LLM vision request cannot answer inside the on-device budget, so capping it
+    /// at 5s sends every cloud capture to Apple Vision instead of the selected model.
+    func testLLMAttemptUsesTheRemoteBudget() {
+        XCTAssertEqual(
+            TRex.ocrAttemptBudget(
+                forEngineIdentifier: "llm",
+                visionTimeout: 10,
+                llmTimeout: 30,
+                tesseractTimeout: 30,
+                defaultTimeout: 5
+            ),
+            30
+        )
+    }
+
+    /// Tesseract is slower than Vision and is the only engine for its languages; a 5s cap
+    /// would abandon it and hand the capture to Vision with the wrong language.
+    func testTesseractAttemptUsesTheLongerOnDeviceBudget() {
+        XCTAssertEqual(
+            TRex.ocrAttemptBudget(
+                forEngineIdentifier: "tesseract",
+                visionTimeout: 10,
+                llmTimeout: 30,
+                tesseractTimeout: 30,
+                defaultTimeout: 5
+            ),
+            30
+        )
+    }
+
+    /// An empty fast-level result after a stall means the fast model could not read the
+    /// script, not that the image is blank, so the accurate model gets one more attempt.
+    func testFastLevelRecoveryEscalatesWhenItFindsNoText() {
+        XCTAssertTrue(
+            TRex.shouldEscalateToAccurate(after: .fast, recognizedText: "  \n ")
+        )
+        XCTAssertFalse(
+            TRex.shouldEscalateToAccurate(after: .fast, recognizedText: "Hello")
+        )
+        // The accurate level is already the best available attempt.
+        XCTAssertFalse(
+            TRex.shouldEscalateToAccurate(after: .accurate, recognizedText: "")
+        )
+    }
+
+    /// A timed-out accurate Vision request must not be repeated: the retry starts at the
+    /// fast level, so the user waits for one Vision attempt instead of two.
+    func testTimeoutRecoveryStartsAtFastLevelAfterVisionStalls() {
+        XCTAssertEqual(
+            TRex.recoveryLevel(afterTimingOutEngineIdentifier: "vision", automaticallyDetectsLanguage: false),
+            .fast
+        )
+        XCTAssertEqual(
+            TRex.recoveryLevel(afterTimingOutEngineIdentifier: "tesseract", automaticallyDetectsLanguage: false),
+            .accurate
+        )
+    }
+
+    /// `LLMOCREngine` falls back to Vision internally, so an expired LLM budget may already
+    /// have spent a full accurate attempt; recovery must not repeat it when the language
+    /// is known.
+    func testTimeoutRecoveryStartsAtFastLevelAfterLLMStalls() {
+        XCTAssertEqual(
+            TRex.recoveryLevel(afterTimingOutEngineIdentifier: "llm", automaticallyDetectsLanguage: false),
+            .fast
+        )
+        XCTAssertEqual(
+            TRex.recoveryLevel(afterTimingOutEngineIdentifier: "llm", automaticallyDetectsLanguage: true),
+            .accurate
+        )
+    }
+
+    /// When the input language is unknown the fast model cannot be trusted (issues
+    /// #106/#111), so recovery must stay on the accurate model.
+    func testTimeoutRecoveryKeepsAccurateWhenLanguageIsUnknown() {
+        XCTAssertEqual(
+            TRex.recoveryLevel(afterTimingOutEngineIdentifier: "vision", automaticallyDetectsLanguage: true),
+            .accurate
+        )
+    }
+
     // MARK: - Model warm-up (issue #115)
 
     /// Vision compiles its recognition model lazily, so the warm-up sample must be
