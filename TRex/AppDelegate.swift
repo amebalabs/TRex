@@ -55,6 +55,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         trex.initializeLLM()
         #endif
 
+        // Compile Vision's recognition model now instead of on the user's first
+        // capture, and again after sleep, where the system can evict it (issue #115).
+        trex.warmUpOCRModel()
+        NSWorkspace.shared.notificationCenter
+            .publisher(for: NSWorkspace.didWakeNotification)
+            .sink { [weak self] _ in
+                self?.trex.warmUpOCRModel()
+            }
+            .store(in: &cancellable)
+
         showOnboardingIfNeeded()
     }
 
