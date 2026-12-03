@@ -1,3 +1,4 @@
+import CoreText
 import OSLog
 import SwiftUI
 @preconcurrency import UserNotifications
@@ -600,6 +601,102 @@ public class TRex: NSObject {
         }
 
         return await recognizeImage(cgImage)
+    }
+
+    // MARK: - Model Warm-Up
+
+    private var modelWarmUpTask: Task<Void, Never>?
+
+    /// Vision compiles its accurate recognition model the first time a given executable
+    /// recognizes text; the compiled model is cached on disk per binary, so the cost
+    /// returns after every app update (new binary) and whenever the system drops the
+    /// cache (OS updates, cache eviction). That compile lands on the user's first capture,
+    /// where it shows up as the intermittent 5–15 second delay in issue #115 — measured at
+    /// 28–34 seconds for a fresh binary on an M-series Mac, against ~0.1s for the same
+    /// recognition once the model is cached.
+    ///
+    /// Recognize a throwaway sample in the background instead, so the model is already
+    /// compiled when a real capture arrives. A capture that runs during the warm-up is
+    /// still bounded by its own recognition timeout; leaving the warm-up in place means
+    /// the compile completes once, after which every later capture is fast.
+    ///
+    /// This runs in every configuration, including LLM OCR: Vision is still the fallback
+    /// for a failed or timed-out LLM request, so it is never safe to assume the compile
+    /// cannot land on a capture. The warm-up is one low-priority inference.
+    public func warmUpOCRModel() {
+        guard Self.shouldStartWarmUp(
+            isCLI: BundleIdentifiers.isCLI,
+            isWarming: modelWarmUpTask != nil
+        ) else { return }
+        guard let image = Self.modelWarmUpImage() else { return }
+
+        let automaticallyDetectsLanguage = preferences.automaticLanguageDetection
+        let languages = automaticallyDetectsLanguage
+            ? []
+            : [LanguageCodeMapper.standardize(preferences.recognitionLanguageCode)]
+        let logger = self.logger
+
+        logger.info("🔥 Warming up the Vision recognition model")
+        modelWarmUpTask = Task(priority: .utility) { [weak self] in
+            let started = Date()
+            _ = try? await VisionOCREngine().recognizeText(
+                in: image,
+                languages: languages,
+                recognitionLevel: .accurate
+            )
+            let elapsed = Date().timeIntervalSince(started)
+            logger.info("🔥 Vision model warm-up finished in \(String(format: "%.1f", elapsed), privacy: .public)s")
+            self?.modelWarmUpTask = nil
+        }
+    }
+
+    /// A CLI process never captures, and a second warm-up while one is already running
+    /// would only add a competing accurate request to the Neural Engine.
+    nonisolated static func shouldStartWarmUp(isCLI: Bool, isWarming: Bool) -> Bool {
+        !isCLI && !isWarming
+    }
+
+    /// A minimal sample containing text. Vision does not compile its recognition model
+    /// for a blank image, so the warm-up sample has to be recognizable.
+    nonisolated static func modelWarmUpImage() -> CGImage? {
+        let width = 320
+        let height = 96
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+
+        let font = CTFontCreateWithName("Helvetica" as CFString, 32, nil)
+        let attributes = [
+            kCTFontAttributeName: font,
+            kCTForegroundColorAttributeName: CGColor(gray: 0, alpha: 1),
+        ] as CFDictionary
+        guard let attributed = CFAttributedStringCreate(
+            nil,
+            "TRex 0123456789" as CFString,
+            attributes
+        ) else {
+            // A blank sample does not trigger the compile, so skip the warm-up instead of
+            // spending an inference that cannot warm anything.
+            Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.ameba.TRex", category: "TRexCore")
+                .warning("⚠️ Could not render the Vision warm-up sample text; skipping warm-up")
+            return nil
+        }
+
+        context.textPosition = CGPoint(x: 12, y: 32)
+        CTLineDraw(CTLineCreateWithAttributedString(attributed), context)
+
+        return context.makeImage()
     }
 
     @discardableResult
