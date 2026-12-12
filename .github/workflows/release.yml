@@ -235,20 +235,8 @@ jobs:
           echo "Found CLI binary, size: $(ls -lh "$CLI_PATH" | awk '{print $5}')"
           file "$CLI_PATH"
 
-          CLI_CACHE_DIR=".cli-cache"
-          mkdir -p "$CLI_CACHE_DIR"
-          CACHE_CLI_PATH="$CLI_CACHE_DIR/trex"
-
-          # Copy the binary into the cache directory
-          cp "$CLI_PATH" "$CACHE_CLI_PATH"
-          chmod +x "$CACHE_CLI_PATH"
-
-          echo "Cached binary info:"
-          ls -lh "$CACHE_CLI_PATH"
-          file "$CACHE_CLI_PATH"
-
           echo "Checking CLI binary architectures..."
-          ARCHS=$(lipo -archs "$CACHE_CLI_PATH")
+          ARCHS=$(lipo -archs "$CLI_PATH")
           echo "Found architectures: $ARCHS"
 
           # The CLI must be universal so it runs natively on Apple Silicon and Intel.
@@ -272,12 +260,17 @@ jobs:
           name: ${{ env.APP_NAME }}-Unsigned
           path: build/Build/Products/Release/${{ env.APP_NAME }}.app.zip
           retention-days: 5
+          if-no-files-found: error
+          overwrite: true
 
-      - name: Cache CLI Binary
-        uses: actions/cache/save@v4
+      - name: Upload Unsigned CLI Binary
+        uses: actions/upload-artifact@v4
         with:
-          path: .cli-cache
-          key: trex-cli-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ env.APP_NAME }}-CLI-Unsigned
+          path: build-cli/Build/Products/Release/trex
+          retention-days: 5
+          if-no-files-found: error
+          overwrite: true
 
   # Validates Intel support (#69) by exercising the build on a real Intel runner.
   # macos-15-intel is GitHub's last Intel (x86_64) image; the other macos-*
@@ -306,12 +299,11 @@ jobs:
           name: ${{ env.APP_NAME }}-Unsigned
           path: .
 
-      - name: Restore CLI Binary from Cache
-        uses: actions/cache/restore@v4
+      - name: Download Unsigned CLI Binary
+        uses: actions/download-artifact@v4
         with:
-          path: .cli-cache
-          key: trex-cli-${{ github.run_id }}-${{ github.run_attempt }}
-          fail-on-cache-miss: true
+          name: ${{ env.APP_NAME }}-CLI-Unsigned
+          path: cli-staging
 
       - name: Unpack App Bundle
         run: ditto -x -k "${{ env.APP_NAME }}.app.zip" .
@@ -360,7 +352,7 @@ jobs:
 
       - name: Run CLI on Intel
         run: |
-          CLI=".cli-cache/trex"
+          CLI="cli-staging/trex"
           chmod +x "$CLI"
           echo "CLI architectures: $(lipo -archs "$CLI")"
           # The runner is Intel, so a successful run proves the x86_64 slice
@@ -384,20 +376,13 @@ jobs:
         with:
           name: ${{ env.APP_NAME }}-Unsigned
           path: .
-      - name: Restore CLI Binary from Cache
-        uses: actions/cache/restore@v4
+      - name: Download Unsigned CLI Binary
+        uses: actions/download-artifact@v4
         with:
-          path: .cli-cache
-          key: trex-cli-${{ github.run_id }}-${{ github.run_attempt }}
-          fail-on-cache-miss: true
-      - name: Stage CLI Binary
-        run: |
-          CACHE_CLI_PATH=".cli-cache/trex"
-          if [ ! -f "$CACHE_CLI_PATH" ]; then
-            echo "Error: Cached CLI binary not found at $CACHE_CLI_PATH"
-            exit 1
-          fi
-          chmod +x "$CACHE_CLI_PATH"
+          name: ${{ env.APP_NAME }}-CLI-Unsigned
+          path: cli-staging
+      - name: Restore CLI executable permissions
+        run: chmod +x cli-staging/trex
       - name: Unpack App Bundle
         run: |
           ditto -x -k "${{ env.APP_NAME }}.app.zip" .
@@ -417,7 +402,7 @@ jobs:
           certificate: ${{ secrets.CERTIFICATES_P12 }}
           certificate-password: ${{ secrets.CERTIFICATES_P12_PASSWORD }}
           apple-team-id: ${{ secrets.TEAM_ID }}
-          app-path: ".cli-cache/trex"
+          app-path: "cli-staging/trex"
           entitlements-path: ""
       - name: Package Signed App Bundle
         run: |
@@ -428,11 +413,16 @@ jobs:
           name: ${{ env.APP_NAME }}-Signed
           path: ${{ env.APP_NAME }}.app.zip
           retention-days: 5
-      - name: Cache Signed CLI Binary
-        uses: actions/cache/save@v4
+          if-no-files-found: error
+          overwrite: true
+      - name: Upload Signed CLI Binary
+        uses: actions/upload-artifact@v4
         with:
-          path: .cli-cache
-          key: trex-cli-signed-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ env.APP_NAME }}-CLI-Signed
+          path: cli-staging/trex
+          retention-days: 5
+          if-no-files-found: error
+          overwrite: true
 
   notarize:
     needs: sign
@@ -445,20 +435,13 @@ jobs:
         with:
           name: ${{ env.APP_NAME }}-Signed
           path: .
-      - name: Restore Signed CLI Binary from Cache
-        uses: actions/cache/restore@v4
+      - name: Download Signed CLI Binary
+        uses: actions/download-artifact@v4
         with:
-          path: .cli-cache
-          key: trex-cli-signed-${{ github.run_id }}-${{ github.run_attempt }}
-          fail-on-cache-miss: true
-      - name: Stage CLI Binary
-        run: |
-          CACHE_CLI_PATH=".cli-cache/trex"
-          if [ ! -f "$CACHE_CLI_PATH" ]; then
-            echo "Error: Cached CLI binary not found at $CACHE_CLI_PATH"
-            exit 1
-          fi
-          chmod +x "$CACHE_CLI_PATH"
+          name: ${{ env.APP_NAME }}-CLI-Signed
+          path: cli-staging
+      - name: Restore CLI executable permissions
+        run: chmod +x cli-staging/trex
       - name: Unpack App Bundle
         run: |
           ditto -x -k "${{ env.APP_NAME }}.app.zip" .
@@ -472,7 +455,7 @@ jobs:
       - name: Notarize CLI Binary
         run: |
           # Create ZIP for notarization
-          ditto -c -k ".cli-cache/trex" trex.zip
+          ditto -c -k "cli-staging/trex" trex.zip
 
           # Submit for notarization and capture output
           set +e  # Don't exit on error, we'll handle it
@@ -523,17 +506,16 @@ jobs:
           name: ${{ env.APP_NAME }}-Notarized
           path: ${{ env.APP_NAME }}.app.zip
           retention-days: 5
+          if-no-files-found: error
+          overwrite: true
       - name: Upload CLI Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.APP_NAME }}-CLI
-          path: .cli-cache/trex
+          path: cli-staging/trex
           retention-days: 5
-      - name: Cache Notarized CLI Binary
-        uses: actions/cache/save@v4
-        with:
-          path: .cli-cache
-          key: trex-cli-notarized-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          overwrite: true
 
   release:
     needs: [notarize, verify-release-notes, intel-smoke-test]
@@ -564,25 +546,17 @@ jobs:
           name: ${{ env.APP_NAME }}-Notarized
           path: .
 
-      - name: Restore Notarized CLI Binary from Cache
-        uses: actions/cache/restore@v4
+      - name: Download Notarized CLI Binary
+        uses: actions/download-artifact@v4
         with:
-          path: .cli-cache
-          key: trex-cli-notarized-${{ github.run_id }}-${{ github.run_attempt }}
-          fail-on-cache-miss: true
-      - name: Stage CLI Binary
-        run: |
-          CACHE_CLI_PATH=".cli-cache/trex"
-          if [ ! -f "$CACHE_CLI_PATH" ]; then
-            echo "Error: Cached CLI binary not found at $CACHE_CLI_PATH"
-            exit 1
-          fi
-          chmod +x "$CACHE_CLI_PATH"
-          echo "Restored executable permissions for CLI binary"
+          name: ${{ env.APP_NAME }}-CLI
+          path: cli-staging
+      - name: Restore CLI executable permissions
+        run: chmod +x cli-staging/trex
 
       - name: Generate CLI Checksum
         run: |
-          shasum -a 256 .cli-cache/trex > trex.sha256
+          (cd cli-staging && shasum -a 256 trex) > trex.sha256
           echo "Generated SHA-256 checksum for CLI binary"
           cat trex.sha256
 
@@ -799,7 +773,7 @@ jobs:
         with:
           files: |
             ${{ env.APP_NAME }}-${{ env.VERSION }}.zip
-            .cli-cache/trex
+            cli-staging/trex
             trex.sha256
           body_path: docs/release-notes/${{ env.TAG }}.md
           prerelease: ${{ env.IS_BETA == 'true' }}
