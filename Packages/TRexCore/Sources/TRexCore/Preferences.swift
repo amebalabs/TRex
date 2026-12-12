@@ -2,6 +2,7 @@ import Cocoa
 import Combine
 import OSLog
 import SwiftUI
+import TRexLLM
 
 public class Preferences: ObservableObject {
     public nonisolated(unsafe) static let shared = Preferences()
@@ -571,11 +572,7 @@ public class Preferences: ObservableObject {
     /// The model to start with for a provider that has none configured yet. Custom servers
     /// and Apple name their own models, so they start empty.
     public static func defaultModel(for provider: String) -> String {
-        switch provider {
-        case "OpenAI": return "gpt-4.1-mini"
-        case "Anthropic": return "claude-sonnet-4-5-20250929"
-        default: return ""
-        }
+        LLMProviderType(rawValue: provider)?.defaultModel ?? ""
     }
 
     static func modelsKey(for feature: LLMFeature) -> PreferencesKeys {
@@ -584,7 +581,17 @@ public class Preferences: ObservableObject {
 
     static func storedModel(feature: LLMFeature, provider: String, defaults: UserDefaults = userDefaults) -> String {
         let models = defaults.dictionary(forKey: modelsKey(for: feature).rawValue) as? [String: String] ?? [:]
-        return models[provider] ?? defaultModel(for: provider)
+        guard let model = models[provider] else { return defaultModel(for: provider) }
+        // Resolve obsolete hosted IDs on read. Custom endpoints can reuse the same names.
+        switch (provider, model) {
+        case ("OpenAI", "gpt-4.1-mini"), ("OpenAI", "gpt-4.1-mini-2025-04-14"),
+             ("OpenAI", "gpt-4-turbo"), ("OpenAI", "gpt-4"),
+             ("Anthropic", "claude-sonnet-4-5-20250929"), ("Anthropic", "claude-sonnet-4-5"),
+             ("Anthropic", "claude-sonnet-4-20250514"):
+            return defaultModel(for: provider)
+        default:
+            return model
+        }
     }
 
     static func storeModel(_ model: String, feature: LLMFeature, provider: String, defaults: UserDefaults = userDefaults) {

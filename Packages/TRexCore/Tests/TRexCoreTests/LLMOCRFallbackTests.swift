@@ -34,7 +34,7 @@ final class LLMOCRFallbackTests: XCTestCase {
         let config = LLMConfiguration(
             ocrProvider: .openai,
             ocrAPIKey: "sk-invalid-key-that-will-fail",
-            ocrModel: "gpt-4.1-mini",
+            ocrModel: "gpt-6-luna",
             enableLLMOCR: true,
             fallbackToBuiltInOCR: true
         )
@@ -65,7 +65,7 @@ final class LLMOCRFallbackTests: XCTestCase {
         let config = LLMConfiguration(
             ocrProvider: .openai,
             ocrAPIKey: "sk-invalid-key-that-will-fail",
-            ocrModel: "gpt-4.1-mini",
+            ocrModel: "gpt-6-luna",
             enableLLMOCR: true,
             fallbackToBuiltInOCR: false
         )
@@ -93,7 +93,7 @@ final class LLMOCRFallbackTests: XCTestCase {
         let config = LLMConfiguration(
             ocrProvider: .openai,
             ocrAPIKey: "sk-invalid-key-that-will-fail",
-            ocrModel: "gpt-4.1-mini",
+            ocrModel: "gpt-6-luna",
             enableLLMOCR: true,
             fallbackToBuiltInOCR: false
         )
@@ -123,7 +123,7 @@ final class LLMOCRFallbackTests: XCTestCase {
         let config = LLMConfiguration(
             ocrProvider: .anthropic,
             ocrAPIKey: nil,
-            ocrModel: "claude-sonnet-4-5-20250929",
+            ocrModel: "claude-sonnet-5-5",
             enableLLMOCR: true,
             fallbackToBuiltInOCR: true
         )

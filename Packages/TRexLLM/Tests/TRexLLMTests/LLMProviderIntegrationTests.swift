@@ -81,7 +81,7 @@ final class LLMProviderIntegrationTests: XCTestCase {
             providerType: .openai,
             apiKey: key,
             endpoint: nil,
-            modelName: "gpt-4.1-mini"
+            modelName: "gpt-6-luna"
         )
 
         XCTAssertEqual(provider.name, "OpenAI")
@@ -94,7 +94,7 @@ final class LLMProviderIntegrationTests: XCTestCase {
             providerType: .anthropic,
             apiKey: key,
             endpoint: nil,
-            modelName: "claude-sonnet-4-5-20250929"
+            modelName: "claude-sonnet-5-5"
         )
 
         XCTAssertEqual(provider.name, "Anthropic")
@@ -106,7 +106,7 @@ final class LLMProviderIntegrationTests: XCTestCase {
                 providerType: .openai,
                 apiKey: nil,
                 endpoint: nil,
-                modelName: "gpt-4.1-mini"
+                modelName: "gpt-6-luna"
             )
         ) { error in
             XCTAssertTrue(error is LLMError)
@@ -124,7 +124,7 @@ final class LLMProviderIntegrationTests: XCTestCase {
                 providerType: .anthropic,
                 apiKey: "",
                 endpoint: nil,
-                modelName: "claude-sonnet-4-5-20250929"
+                modelName: "claude-sonnet-5-5"
             )
         ) { error in
             if case LLMError.invalidAPIKey = error {
@@ -199,7 +199,7 @@ final class LLMProviderIntegrationTests: XCTestCase {
                 providerType: .openai,
                 apiKey: "test-key",
                 endpoint: "relative/path",
-                modelName: "gpt-4.1-mini"
+                modelName: "gpt-6-luna"
             )
         ) { error in
             guard case LLMError.invalidEndpoint = error else {
@@ -217,13 +217,13 @@ final class LLMProviderIntegrationTests: XCTestCase {
             providerType: .openai,
             apiKey: key,
             endpoint: nil,
-            modelName: "gpt-4.1-mini"
+            modelName: "gpt-6-luna"
         )
 
         let result = try await provider.processText(
             "Helo wrld, ths is a tset.",
             prompt: "Fix the spelling errors in this text. Return only the corrected text:\n{text}",
-            model: "gpt-4.1-mini"
+            model: "gpt-6-luna"
         )
 
         XCTAssertFalse(result.isEmpty, "Response should not be empty")
@@ -242,13 +242,13 @@ final class LLMProviderIntegrationTests: XCTestCase {
             providerType: .anthropic,
             apiKey: key,
             endpoint: nil,
-            modelName: "claude-sonnet-4-5-20250929"
+            modelName: "claude-sonnet-5-5"
         )
 
         let result = try await provider.processText(
             "Helo wrld, ths is a tset.",
             prompt: "Fix the spelling errors in this text. Return only the corrected text:\n{text}",
-            model: "claude-sonnet-4-5-20250929"
+            model: "claude-sonnet-5-5"
         )
 
         XCTAssertFalse(result.isEmpty, "Response should not be empty")
@@ -266,7 +266,7 @@ final class LLMProviderIntegrationTests: XCTestCase {
             providerType: .openai,
             apiKey: key,
             endpoint: nil,
-            modelName: "gpt-4.1-mini"
+            modelName: "gpt-6-luna"
         )
 
         let expectedText = "縦書き"
@@ -275,7 +275,7 @@ final class LLMProviderIntegrationTests: XCTestCase {
         let result = try await provider.performOCR(
             image: testImage,
             prompt: nil,
-            model: "gpt-4.1-mini"
+            model: "gpt-6-luna"
         )
 
         XCTAssertFalse(result.isEmpty, "OCR result should not be empty")
@@ -294,7 +294,7 @@ final class LLMProviderIntegrationTests: XCTestCase {
             providerType: .anthropic,
             apiKey: key,
             endpoint: nil,
-            modelName: "claude-sonnet-4-5-20250929"
+            modelName: "claude-sonnet-5-5"
         )
 
         let expectedText = "縦書き"
@@ -303,7 +303,7 @@ final class LLMProviderIntegrationTests: XCTestCase {
         let result = try await provider.performOCR(
             image: testImage,
             prompt: nil,
-            model: "claude-sonnet-4-5-20250929"
+            model: "claude-sonnet-5-5"
         )
 
         XCTAssertFalse(result.isEmpty, "OCR result should not be empty")
@@ -322,7 +322,7 @@ final class LLMProviderIntegrationTests: XCTestCase {
             providerType: .openai,
             apiKey: key,
             endpoint: nil,
-            modelName: "gpt-4.1-mini"
+            modelName: "gpt-6-luna"
         )
 
         let connected = await provider.checkConnectivity()
@@ -336,7 +336,7 @@ final class LLMProviderIntegrationTests: XCTestCase {
             providerType: .anthropic,
             apiKey: key,
             endpoint: nil,
-            modelName: "claude-sonnet-4-5-20250929"
+            modelName: "claude-sonnet-5-5"
         )
 
         let connected = await provider.checkConnectivity()

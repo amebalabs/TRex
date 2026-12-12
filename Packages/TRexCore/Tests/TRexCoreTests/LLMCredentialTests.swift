@@ -65,8 +65,22 @@ final class LLMCredentialTests: XCTestCase {
         XCTAssertEqual(Preferences.inferredProvider(forLegacyKey: "openrouter-token", currentProvider: "Custom"), "Custom")
     }
 
+    func testRetiredModelResolutionIsProviderSpecific() throws {
+        let defaults = try makeThrowawayDefaults()
+        for feature in LLMFeature.allCases {
+            Preferences.storeModel("gpt-4.1-mini", feature: feature, provider: "OpenAI", defaults: defaults)
+            Preferences.storeModel("claude-sonnet-4-5-20250929", feature: feature, provider: "Anthropic", defaults: defaults)
+            Preferences.storeModel("gpt-4.1-mini", feature: feature, provider: "Custom", defaults: defaults)
+            XCTAssertEqual(Preferences.storedModel(feature: feature, provider: "OpenAI", defaults: defaults), "gpt-6-luna")
+            XCTAssertEqual(Preferences.storedModel(feature: feature, provider: "Anthropic", defaults: defaults), "claude-sonnet-5-5")
+            XCTAssertEqual(Preferences.storedModel(feature: feature, provider: "Custom", defaults: defaults), "gpt-4.1-mini")
+            Preferences.storeModel("gpt-5.2", feature: feature, provider: "OpenAI", defaults: defaults)
+            XCTAssertEqual(Preferences.storedModel(feature: feature, provider: "OpenAI", defaults: defaults), "gpt-5.2")
+        }
+    }
+
     func testDefaultModelsPerProvider() {
-        XCTAssertEqual(Preferences.defaultModel(for: "OpenAI"), "gpt-4.1-mini")
+        XCTAssertEqual(Preferences.defaultModel(for: "OpenAI"), "gpt-6-luna")
         XCTAssertFalse(Preferences.defaultModel(for: "Anthropic").isEmpty)
         XCTAssertTrue(Preferences.defaultModel(for: "Anthropic").hasPrefix("claude-"))
         XCTAssertEqual(Preferences.defaultModel(for: "Custom"), "")
@@ -126,7 +140,7 @@ final class LLMCredentialTests: XCTestCase {
 
         XCTAssertEqual(Preferences.storedModel(feature: .ocr, provider: "Anthropic", defaults: defaults), "claude-legacy")
         XCTAssertEqual(Preferences.storedModel(feature: .postProcess, provider: "OpenAI", defaults: defaults), "gpt-legacy")
-        XCTAssertEqual(Preferences.storedModel(feature: .ocr, provider: "OpenAI", defaults: defaults), "gpt-4.1-mini",
+        XCTAssertEqual(Preferences.storedModel(feature: .ocr, provider: "OpenAI", defaults: defaults), "gpt-6-luna",
                        "Other providers keep their default model")
         XCTAssertNil(defaults.object(forKey: Preferences.PreferencesKeys.LLMOCRModel.rawValue))
         XCTAssertNil(defaults.object(forKey: Preferences.PreferencesKeys.LLMPostProcessModel.rawValue))

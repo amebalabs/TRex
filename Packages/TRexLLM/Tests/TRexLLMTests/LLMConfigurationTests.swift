@@ -7,8 +7,8 @@ final class LLMConfigurationTests: XCTestCase {
 
         XCTAssertEqual(config.ocrProvider, .openai)
         XCTAssertEqual(config.postProcessProvider, .openai)
-        XCTAssertEqual(config.ocrModel, "gpt-4.1-mini")
-        XCTAssertEqual(config.postProcessModel, "gpt-4.1-mini")
+        XCTAssertEqual(config.ocrModel, "gpt-6-luna")
+        XCTAssertEqual(config.postProcessModel, "gpt-6-luna")
         XCTAssertFalse(config.enableLLMOCR)
         XCTAssertFalse(config.enablePostProcessing)
         XCTAssertTrue(config.fallbackToBuiltInOCR)
@@ -90,7 +90,7 @@ final class LLMConfigurationTests: XCTestCase {
             postProcessProvider: .anthropic,
             postProcessAPIKey: "anthropic-key",
             ocrModel: "gpt-5.2",
-            postProcessModel: "claude-sonnet-4-5-20250929"
+            postProcessModel: "claude-sonnet-5-5"
         )
 
         XCTAssertEqual(config.ocrProvider, .openai)
@@ -98,6 +98,6 @@ final class LLMConfigurationTests: XCTestCase {
         XCTAssertEqual(config.resolveOCRAPIKey(), "openai-key")
         XCTAssertEqual(config.resolvePostProcessAPIKey(), "anthropic-key")
         XCTAssertEqual(config.ocrModel, "gpt-5.2")
-        XCTAssertEqual(config.postProcessModel, "claude-sonnet-4-5-20250929")
+        XCTAssertEqual(config.postProcessModel, "claude-sonnet-5-5")
     }
 }
