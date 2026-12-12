@@ -39,8 +39,8 @@ public struct LLMConfiguration: Codable, Sendable {
         postProcessProvider: LLMProviderType = .openai,
         postProcessAPIKey: String? = nil,
         postProcessCustomEndpoint: String? = nil,
-        ocrModel: String = "gpt-4.1-mini",
-        postProcessModel: String = "gpt-4.1-mini",
+        ocrModel: String? = nil,
+        postProcessModel: String? = nil,
         enableLLMOCR: Bool = false,
         enablePostProcessing: Bool = false,
         ocrPrompt: String = PromptTemplates.defaultOCRPrompt,
@@ -54,8 +54,8 @@ public struct LLMConfiguration: Codable, Sendable {
         self.postProcessProvider = postProcessProvider
         self.postProcessAPIKey = postProcessAPIKey
         self.postProcessCustomEndpoint = postProcessCustomEndpoint
-        self.ocrModel = ocrModel
-        self.postProcessModel = postProcessModel
+        self.ocrModel = ocrModel ?? ocrProvider.defaultModel
+        self.postProcessModel = postProcessModel ?? postProcessProvider.defaultModel
         self.enableLLMOCR = enableLLMOCR
         self.enablePostProcessing = enablePostProcessing
         self.ocrPrompt = ocrPrompt
@@ -105,6 +105,14 @@ public enum LLMProviderType: String, Codable, CaseIterable, Sendable {
     case anthropic = "Anthropic"
     case custom = "Custom"
     case apple = "Apple"
+
+    public var defaultModel: String {
+        switch self {
+        case .openai: return "gpt-6-luna"
+        case .anthropic: return "claude-sonnet-5-5"
+        case .custom, .apple: return ""
+        }
+    }
 
     public var displayName: String {
         return rawValue

@@ -344,9 +344,9 @@ private struct ProviderConfigSection: View {
     private var modelPlaceholder: String {
         switch provider {
         case "OpenAI":
-            return "e.g. gpt-5.2, gpt-5"
+            return "e.g. gpt-6-luna, gpt-5.2"
         case "Anthropic":
-            return "e.g. claude-sonnet-4-5-20250929, claude-opus-4-5-20251101"
+            return "e.g. claude-sonnet-5-5, claude-sonnet-4-6"
         case "Custom":
             return "Model name"
         default:

@@ -24,7 +24,7 @@ public final class UnifiedLanguageModelProvider: LLMProvider, @unchecked Sendabl
             }
 
             self.name = "OpenAI"
-            self.supportedModels = ["gpt-5.2", "gpt-4.1-mini", "gpt-4-turbo", "gpt-4"]
+            self.supportedModels = [providerType.defaultModel, "gpt-5.2"]
 
             // Use custom endpoint if provided (for OpenAI-compatible services)
             if let customEndpoint = endpoint, !customEndpoint.isEmpty {
@@ -49,7 +49,7 @@ public final class UnifiedLanguageModelProvider: LLMProvider, @unchecked Sendabl
             }
 
             self.name = "Anthropic"
-            self.supportedModels = ["claude-sonnet-4-5-20250929", "claude-haiku-4-5", "claude-sonnet-4-20250514"]
+            self.supportedModels = [providerType.defaultModel, "claude-sonnet-4-6"]
 
             self.model = AnthropicLanguageModel(
                 apiKey: key,
