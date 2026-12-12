@@ -50,7 +50,7 @@ struct TesseractSettingsView: View {
                         .toggleStyle(SwitchToggleStyle())
                 }
                 
-                Text("Additional OCR languages beyond Apple Vision's built-in support")
+                Text("Use Tesseract as the OCR engine. With at least one language configured it handles every capture, not just languages Apple Vision lacks — unless LLM OCR is on, which takes precedence.")
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

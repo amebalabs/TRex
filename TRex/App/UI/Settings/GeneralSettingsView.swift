@@ -12,6 +12,21 @@ struct GeneralSettingsView: View {
     
     var body: some View {
         Form {
+            HStack {
+                HStack {
+                    Spacer()
+                    Text("OCR Engine:")
+                }.frame(width: width)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(activeEngineTitle)
+                    Text(activeEngineDetail)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+            }
+
             ToggleView(label: "Startup", secondLabel: "Start at Login",
                        state: $launchAtLogin.isEnabled,
                        width: width)
@@ -69,8 +84,8 @@ struct GeneralSettingsView: View {
                     .padding([.leading, .trailing], 10)
             }
 
-            // Only show Recognition Language section when using Apple Vision (not Tesseract)
-            if !preferences.tesseractEnabled {
+            // Vision can also run as the LLM fallback.
+            if activeEngine != .tesseract {
                 Section(header: Text("Recognition Language")) {
                     if #available(OSX 13.0, *) {
                         HStack {
@@ -112,7 +127,18 @@ struct GeneralSettingsView: View {
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .padding(.top, 4)
+
+                    if llmOCREnabled {
+                        // Language settings only survive in the Vision fallback path once
+                        // LLM OCR owns the capture.
+                        Text(llmFallbackEnabled
+                             ? "LLM OCR recognizes every language. These settings apply to the Apple Vision fallback only."
+                             : "LLM OCR recognizes every language and has no Apple Vision fallback, so these settings are not used.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
                 }
+                .disabled(llmOCREnabled && !llmFallbackEnabled)
             } else {
                 // When Tesseract is enabled, show a note about language configuration
                 Section(header: Text("Language Settings")) {
@@ -152,14 +178,63 @@ struct GeneralSettingsView: View {
         }
     }
     
+    private var llmOCREnabled: Bool {
+        preferences.llmEnabled && preferences.llmEnableOCR
+    }
+
+    private var llmFallbackEnabled: Bool {
+        preferences.llmFallbackToBuiltIn
+    }
+
+    /// The engine follows the Tesseract and LLM toggles rather than being picked
+    /// directly, so show the result instead of leaving users to infer it.
+    private var activeEngine: ActiveOCREngine {
+        TRex.activeOCREngine(
+            tesseractEnabled: preferences.tesseractEnabled,
+            tesseractLanguagesConfigured: !preferences.tesseractLanguages.isEmpty,
+            llmOCRConfigured: llmOCREnabled
+        )
+    }
+
+    private var activeEngineTitle: String {
+        switch activeEngine {
+        case .appleVision:
+            return "Apple Vision (built-in)"
+        case .tesseract:
+            return "Tesseract OCR"
+        case .llm:
+            return "LLM OCR (\(preferences.llmOCRProvider))"
+        }
+    }
+
+    private var activeEngineDetail: String {
+        switch activeEngine {
+        case .appleVision:
+            return preferences.automaticLanguageDetection
+                ? "On-device recognition with automatic language detection."
+                : "On-device recognition of the selected language, no setup required."
+        case .tesseract:
+            return "Tesseract handles every capture while it is enabled. Configure its languages in the Tesseract tab."
+        case .llm:
+            return preferences.llmFallbackToBuiltIn
+                ? "Captures go to the language model; Apple Vision is the fallback if it fails or times out."
+                : "Captures go to the language model, with no Apple Vision fallback; a failed capture is reported."
+        }
+    }
+
     /// Height varies based on visible sections:
-    /// - Tesseract enabled hides the language picker section, reducing height by ~60pt.
+    /// - The active-engine row adds ~40pt.
+    /// - Selecting Tesseract hides the language picker section, reducing height by ~60pt.
     /// - Menu bar icon shown adds the icon grid row (~80pt).
     /// - Non-MAS builds add CLI install + updates sections (~80pt).
     private var settingsHeight: CGFloat {
-        var height: CGFloat = 240
-        if !preferences.tesseractEnabled {
+        var height: CGFloat = 280
+        if activeEngine != .tesseract {
             height += 60
+        }
+        if activeEngine != .tesseract, llmOCREnabled {
+            // Extra caption explaining that language settings only affect the fallback.
+            height += 24
         }
         if preferences.showMenuBarIcon {
             height += 80

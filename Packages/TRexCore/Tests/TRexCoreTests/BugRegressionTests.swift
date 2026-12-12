@@ -21,6 +21,19 @@ final class BugRegressionTests: XCTestCase {
         }
     }
 
+    /// Turning LLM OCR off must remove its engine from selection, otherwise a capture that
+    /// reaches `findEngine(for:)` can run an engine the user disabled.
+    func testUnregisteringAnEngineRemovesItFromSelection() {
+        let manager = OCRManager.shared
+        manager.registerEngine(StubOCREngine(identifier: "llm", priority: 999))
+        XCTAssertEqual(manager.findEngine(for: ["en-US"])?.identifier, "llm")
+
+        manager.unregisterEngine(identifier: "llm")
+
+        XCTAssertNotEqual(manager.findEngine(for: ["en-US"])?.identifier, "llm")
+        XCTAssertEqual(manager.engines.filter { $0.identifier == "llm" }.count, 0)
+    }
+
     @MainActor
     func testURLDetectionHandlesUnicodeBeforeURL() {
         let urls = TRex.detectedURLs(in: "Receipt 🧭 — visit example.com/account")
