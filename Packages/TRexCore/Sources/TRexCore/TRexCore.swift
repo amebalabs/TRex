@@ -776,26 +776,18 @@ public class TRex: NSObject {
         logger.info("  → Selected language code: \(self.preferences.recognitionLanguageCode, privacy: .public)")
         logger.info("  → macOS version: \(ProcessInfo.processInfo.operatingSystemVersion.majorVersion, privacy: .public)")
 
-        // Use OCRManager to select appropriate engine
-        let languages = preferences.tesseractEnabled && !preferences.tesseractLanguages.isEmpty
-            ? preferences.tesseractLanguages.map { LanguageCodeMapper.fromTesseract($0) }
-            : (preferences.automaticLanguageDetection && ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 13
-                ? [] // Empty array means automatic detection for Vision
-                : [LanguageCodeMapper.standardize(preferences.recognitionLanguageCode)])
+        let activeEngine = Self.activeOCREngine(
+            tesseractEnabled: preferences.tesseractEnabled,
+            tesseractLanguagesConfigured: !preferences.tesseractLanguages.isEmpty,
+            llmOCRConfigured: preferences.llmEnabled && preferences.llmEnableOCR && llmEngine != nil
+        )
+        let languages = activeEngine.languages(
+            tesseractLanguages: preferences.tesseractLanguages,
+            automaticLanguageDetection: preferences.automaticLanguageDetection,
+            recognitionLanguageCode: preferences.recognitionLanguageCode
+        )
 
-        if languages.isEmpty {
-            logger.info("🌍 Languages array is EMPTY - will use automatic detection")
-        } else {
-            logger.info("🔤 Languages array: [\(languages.joined(separator: ", "), privacy: .public)]")
-        }
-
-        let useTesseract = preferences.tesseractEnabled && !preferences.tesseractLanguages.isEmpty
-
-        // LLM OCR replaces every other engine while it is enabled. It recognizes any
-        // language itself, so automatic language detection (a Vision feature) must not
-        // silently take the capture away from it; it still shapes the Vision fallback
-        // because `languages` is empty when automatic detection is on.
-        if preferences.llmEnabled && preferences.llmEnableOCR, let llmEngine = llmEngine {
+        if activeEngine == .llm, let llmEngine {
             logger.info("🛤️ OCR Path: Using LLM OCR engine")
             let processingState = llmProcessingState
             processingState.set(true)
@@ -805,14 +797,13 @@ public class TRex: NSObject {
         }
 
         // If automatic detection is enabled and we're not using Tesseract, use Vision directly
-        if preferences.automaticLanguageDetection && !useTesseract && ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 13 {
+        if activeEngine == .appleVision && languages.isEmpty {
             logger.info("🛤️ OCR Path: Vision with AUTOMATIC language detection")
             let result = await performVisionOCR(cgImage: cgImage, notifyOnFailure: notifyOnFailure)
             return await recoverEmptyOCRResult(result, cgImage: cgImage, languages: languages, attemptedEngineID: "vision")
         }
 
-        // If Tesseract is disabled, only use Vision
-        if !useTesseract {
+        if activeEngine == .appleVision {
             logger.info("🛤️ OCR Path: Using Apple Vision (Tesseract disabled)")
             if let visionEngine = OCRManager.shared.engines.first(where: { $0.identifier == "vision" }) {
                 let result = await performOCR(with: visionEngine, cgImage: cgImage, languages: languages, notifyOnFailure: notifyOnFailure)
@@ -1405,39 +1396,32 @@ public class TRex: NSObject {
 
 // MARK: - Engine Selection
 
-/// The OCR engine a capture will use with the current settings.
-///
-/// The engine is implied by the Tesseract and LLM toggles rather than chosen explicitly,
-/// so this mirrors the routing in `recognizeImage` and lets the UI show the resulting
-/// choice instead of making users trace three separate settings.
 public enum ActiveOCREngine: Equatable, Sendable {
     case appleVision
     case tesseract
     case llm
+
+    func languages(
+        tesseractLanguages: [String],
+        automaticLanguageDetection: Bool,
+        recognitionLanguageCode: String
+    ) -> [String] {
+        if self == .tesseract {
+            return tesseractLanguages.map { LanguageCodeMapper.fromTesseract($0) }
+        }
+        // LLM OCR passes this list to Vision if the provider fails.
+        return automaticLanguageDetection ? [] : [LanguageCodeMapper.standardize(recognitionLanguageCode)]
+    }
 }
 
 extension TRex {
-    /// Mirror of `recognizeImage`'s routing, restricted to what the settings decide.
     public nonisolated static func activeOCREngine(
         tesseractEnabled: Bool,
         tesseractLanguagesConfigured: Bool,
-        llmOCRConfigured: Bool,
-        automaticLanguageDetection: Bool
+        llmOCRConfigured: Bool
     ) -> ActiveOCREngine {
-        let useTesseract = tesseractEnabled && tesseractLanguagesConfigured
-        // LLM OCR replaces every engine while it is enabled; it recognizes every
-        // language itself.
-        if llmOCRConfigured {
-            return .llm
-        }
-        // Automatic detection is a Vision feature and only applies without Tesseract.
-        if automaticLanguageDetection, !useTesseract {
-            return .appleVision
-        }
-        if !useTesseract {
-            return .appleVision
-        }
-        return .tesseract
+        if llmOCRConfigured { return .llm }
+        return tesseractEnabled && tesseractLanguagesConfigured ? .tesseract : .appleVision
     }
 }
 

@@ -84,8 +84,8 @@ struct GeneralSettingsView: View {
                     .padding([.leading, .trailing], 10)
             }
 
-            // Only show Recognition Language section when using Apple Vision (not Tesseract)
-            if !preferences.tesseractEnabled {
+            // Vision can also run as the LLM fallback.
+            if activeEngine != .tesseract {
                 Section(header: Text("Recognition Language")) {
                     if #available(OSX 13.0, *) {
                         HStack {
@@ -192,8 +192,7 @@ struct GeneralSettingsView: View {
         TRex.activeOCREngine(
             tesseractEnabled: preferences.tesseractEnabled,
             tesseractLanguagesConfigured: !preferences.tesseractLanguages.isEmpty,
-            llmOCRConfigured: llmOCREnabled,
-            automaticLanguageDetection: preferences.automaticLanguageDetection
+            llmOCRConfigured: llmOCREnabled
         )
     }
 
@@ -225,15 +224,15 @@ struct GeneralSettingsView: View {
 
     /// Height varies based on visible sections:
     /// - The active-engine row adds ~40pt.
-    /// - Tesseract enabled hides the language picker section, reducing height by ~60pt.
+    /// - Selecting Tesseract hides the language picker section, reducing height by ~60pt.
     /// - Menu bar icon shown adds the icon grid row (~80pt).
     /// - Non-MAS builds add CLI install + updates sections (~80pt).
     private var settingsHeight: CGFloat {
         var height: CGFloat = 280
-        if !preferences.tesseractEnabled {
+        if activeEngine != .tesseract {
             height += 60
         }
-        if !preferences.tesseractEnabled, llmOCREnabled {
+        if activeEngine != .tesseract, llmOCREnabled {
             // Extra caption explaining that language settings only affect the fallback.
             height += 24
         }
