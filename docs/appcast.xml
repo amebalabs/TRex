@@ -6,72 +6,48 @@
     <description>TRex Updates</description>
     <language>en</language>
     <item>
-      <title>TRex 2.0.0</title>
-      <sparkle:version>156</sparkle:version>
-      <sparkle:shortVersionString>2.0.0</sparkle:shortVersionString>
-      <description><![CDATA[
-<h2>🎉 TRex 2.0: Major Update</h2>
-
-<h3>✨ New Features</h3>
-
-<h4>🤖 LLM Integration</h4>
-<ul>
-  <li><strong>AI-powered OCR</strong>: Use GPT-4, Claude, Ollama, or Apple Intelligence for vision-based text recognition</li>
-  <li><strong>Smart post-processing</strong>: Automatically format, correct, or transform captured text</li>
-  <li><strong>Separate providers</strong>: Choose different AI models for OCR vs post-processing</li>
-  <li><strong>On-device processing</strong>: Apple Intelligence runs locally with no API calls (macOS 15.1+)</li>
-  <li><strong>Network-aware fallback</strong>: Automatically uses built-in OCR when offline</li>
+      <title>TRex 2.1.0</title>
+      <sparkle:version>203</sparkle:version>
+      <sparkle:shortVersionString>2.1.0</sparkle:shortVersionString>
+      <description><![CDATA[<h1 dir="auto">TRex 2.1.0</h1>
+<p dir="auto">You can now freeze the screen before selecting text, see which OCR engine will run, and copy results sooner after capture.</p>
+<h2 dir="auto">Before you capture</h2>
+<p dir="auto"><strong>If you use LLM OCR with automatic language detection, TRex now sends images to your configured provider.</strong> Earlier versions silently used Apple Vision in this combination. Check Settings → General to see the active engine. To keep recognition on your Mac, turn off LLM OCR. Turn off cloud post-processing as well to keep recognized text local. (<a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="6758410859" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/123" data-hovercard-type="pull_request" data-hovercard-url="/amebalabs/TRex/pull/123/hovercard" href="https://github.com/amebalabs/TRex/pull/123">#123</a>)</p>
+<h2 dir="auto">Capture and recognition</h2>
+<ul dir="auto">
+<li>Added “Freeze screen during selection” for capturing text in moving videos, menus, and other changing content. Pressing Space in this mode selects the entire frozen display. (<a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="4746940446" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/77" data-hovercard-type="pull_request" data-hovercard-url="/amebalabs/TRex/pull/77/hovercard" href="https://github.com/amebalabs/TRex/pull/77">#77</a>, <a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="6318427166" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/116" data-hovercard-type="pull_request" data-hovercard-url="/amebalabs/TRex/pull/116/hovercard" href="https://github.com/amebalabs/TRex/pull/116">#116</a>)</li>
+<li>Reduced delays by preparing Apple Vision at launch and after wake, avoiding unnecessary retries, and copying text before saving history or showing a notification. (<a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="6758408651" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/121" data-hovercard-type="pull_request" data-hovercard-url="/amebalabs/TRex/pull/121/hovercard" href="https://github.com/amebalabs/TRex/pull/121">#121</a>, <a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="6758409279" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/122" data-hovercard-type="pull_request" data-hovercard-url="/amebalabs/TRex/pull/122/hovercard" href="https://github.com/amebalabs/TRex/pull/122">#122</a>)</li>
+<li>Improved recognition on macOS 27 and fixed empty Tesseract results for languages including Bengali and Greek. (<a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="5597575835" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/95" data-hovercard-type="pull_request" data-hovercard-url="/amebalabs/TRex/pull/95/hovercard" href="https://github.com/amebalabs/TRex/pull/95">#95</a>, <a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="5597844761" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/98" data-hovercard-type="pull_request" data-hovercard-url="/amebalabs/TRex/pull/98/hovercard" href="https://github.com/amebalabs/TRex/pull/98">#98</a>, <a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="5603552181" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/100" data-hovercard-type="pull_request" data-hovercard-url="/amebalabs/TRex/pull/100/hovercard" href="https://github.com/amebalabs/TRex/pull/100">#100</a>)</li>
+<li>Made “Ignore Line Breaks” work across all OCR engines. (<a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="6765904289" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/124" data-hovercard-type="pull_request" data-hovercard-url="/amebalabs/TRex/pull/124/hovercard" href="https://github.com/amebalabs/TRex/pull/124">#124</a>)</li>
+<li>Fixed shortcut recording on macOS 26 and 27. (<a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="5623533329" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/102" data-hovercard-type="pull_request" data-hovercard-url="/amebalabs/TRex/pull/102/hovercard" href="https://github.com/amebalabs/TRex/pull/102">#102</a>)</li>
 </ul>
-
-<h4>📊 Table Detection</h4>
-<ul>
-  <li><strong>Vision-based detection</strong>: Uses macOS document recognition for table extraction</li>
-  <li><strong>LLM fallback</strong>: AI-based table detection on older systems</li>
-  <li><strong>Multiple formats</strong>: Export as Markdown, CSV, or plain text</li>
+<h2 dir="auto">AI settings</h2>
+<ul dir="auto">
+<li>Updated the default models for OCR and post-processing to GPT-6 Luna and Claude Sonnet 5.5. TRex replaces obsolete model selections automatically and preserves custom endpoint settings. (<a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="6957826844" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/130" data-hovercard-type="pull_request" data-hovercard-url="/amebalabs/TRex/pull/130/hovercard" href="https://github.com/amebalabs/TRex/pull/130">#130</a>)</li>
+<li>Moved existing API keys into the macOS Keychain and separated credentials by provider. (<a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="6767252249" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/125" data-hovercard-type="pull_request" data-hovercard-url="/amebalabs/TRex/pull/125/hovercard" href="https://github.com/amebalabs/TRex/pull/125">#125</a>)</li>
+<li>Fixed image delivery to LLM providers and routing to custom OpenAI-compatible endpoints. With built-in fallback disabled, TRex now reports an LLM failure instead of switching engines. (<a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="4512581427" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/73" data-hovercard-type="pull_request" data-hovercard-url="/amebalabs/TRex/pull/73/hovercard" href="https://github.com/amebalabs/TRex/pull/73">#73</a>, <a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="4862810065" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/81" data-hovercard-type="pull_request" data-hovercard-url="/amebalabs/TRex/pull/81/hovercard" href="https://github.com/amebalabs/TRex/pull/81">#81</a>, <a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="6758410859" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/123" data-hovercard-type="pull_request" data-hovercard-url="/amebalabs/TRex/pull/123/hovercard" href="https://github.com/amebalabs/TRex/pull/123">#123</a>)</li>
 </ul>
-
-<h4>🔲 Multi-Region Capture</h4>
-<ul>
-  <li><strong>Batch selection</strong>: Select multiple screen regions in a single capture session</li>
-  <li><strong>Combined results</strong>: OCR results from all regions merged together</li>
-  <li><strong>Up to 50 regions</strong>: Capture complex layouts in one go</li>
+<h2 dir="auto">Clipboard and automation</h2>
+<ul dir="auto">
+<li>Preserved clipboard contents on empty captures and restored them when possible after failed writes. (<a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="4864736175" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/83" data-hovercard-type="pull_request" data-hovercard-url="/amebalabs/TRex/pull/83/hovercard" href="https://github.com/amebalabs/TRex/pull/83">#83</a>, <a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="5597713792" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/97" data-hovercard-type="pull_request" data-hovercard-url="/amebalabs/TRex/pull/97/hovercard" href="https://github.com/amebalabs/TRex/pull/97">#97</a>)</li>
+<li>Fixed Watch Mode appending unrelated clipboard text and repeatedly processing unchanged blank frames. (<a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="4550251506" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/75" data-hovercard-type="pull_request" data-hovercard-url="/amebalabs/TRex/pull/75/hovercard" href="https://github.com/amebalabs/TRex/pull/75">#75</a>, <a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="4864736175" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/83" data-hovercard-type="pull_request" data-hovercard-url="/amebalabs/TRex/pull/83/hovercard" href="https://github.com/amebalabs/TRex/pull/83">#83</a>, <a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="5597713792" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/97" data-hovercard-type="pull_request" data-hovercard-url="/amebalabs/TRex/pull/97/hovercard" href="https://github.com/amebalabs/TRex/pull/97">#97</a>)</li>
+<li>Fixed the <code class="notranslate">trex</code> command hanging after capture in scripts and Alfred workflows. Install the CLI from Settings → General → Command Line Tool. (<a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="5597557350" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/94" data-hovercard-type="pull_request" data-hovercard-url="/amebalabs/TRex/pull/94/hovercard" href="https://github.com/amebalabs/TRex/pull/94">#94</a>)</li>
 </ul>
-
-<h4>👁️ Watch Mode</h4>
-<ul>
-  <li><strong>Continuous monitoring</strong>: Automatically capture when content changes</li>
-  <li><strong>Interactive region selection</strong>: Draw regions with visual overlay</li>
-  <li><strong>Floating control panel</strong>: Start, pause, and reselect regions on the fly</li>
-  <li><strong>Multiple output modes</strong>: Append to clipboard, write to file, or notifications</li>
+<h2 dir="auto">Known issues</h2>
+<ul dir="auto">
+<li>The first capture immediately after launch or wake can still be slow while Apple Vision prepares its model. (<a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="6287627271" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/115" data-hovercard-type="issue" data-hovercard-url="/amebalabs/TRex/issues/115/hovercard" href="https://github.com/amebalabs/TRex/issues/115">#115</a>)</li>
+<li>The crosshair change still needs confirmation on physical multi-monitor setups. (<a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="6195965771" data-permission-text="Title is private" data-url="https://github.com/amebalabs/TRex/issues/110" data-hovercard-type="issue" data-hovercard-url="/amebalabs/TRex/issues/110/hovercard" href="https://github.com/amebalabs/TRex/issues/110">#110</a>)</li>
 </ul>
-
-<h4>📜 Capture History</h4>
-<ul>
-  <li><strong>Persistent history</strong>: All OCR captures saved with thumbnails</li>
-  <li><strong>Quick access</strong>: Last 5 captures in menu bar submenu</li>
-  <li><strong>Configurable storage</strong>: Set max entries (1–10,000)</li>
-</ul>
-
-<h3>🐛 Bug Fixes</h3>
-<ul>
-  <li>Fixed CLI not exiting after stdin EOF</li>
-  <li>Added back Intel Support</li>
-  <li>Added Turkish language support</li>
-  <li>Fixed language code normalization</li>
-  <li>Fixed Quick Setup content overflow</li>
-  <li>Added confirmation dialog when hiding menu bar icon</li>
-</ul>
-
-<p><a href="https://github.com/amebalabs/TRex/releases/tag/v2.0.0">Full Release Notes</a></p>
-      ]]></description>
-      <pubDate>Fri, 13 Feb 2026 18:38:22 +0000</pubDate>
+<p dir="auto">Requires macOS 14 or later. Supports Apple Silicon and Intel Macs.</p>
+<p dir="auto"><a href="https://github.com/amebalabs/TRex/compare/v2.0.0...v2.1.0">Full changelog</a></p>]]></description>
+      <pubDate>Sun, 20 Dec 2026 17:06:21 +0000</pubDate>
       <enclosure
-        url="https://github.com/amebalabs/TRex/releases/download/v2.0.0/TRex-2.0.0.zip"
-        sparkle:version="156"
-        sparkle:shortVersionString="2.0.0"
+        url="https://github.com/amebalabs/TRex/releases/download/v2.1.0/TRex-2.1.0.zip"
+        sparkle:version="203"
+        sparkle:shortVersionString="2.1.0"
         type="application/octet-stream"
-        sparkle:edSignature="Kv+3XYKeqNtXkVQWrmC36GdxdE2+XpegR5+48a0dexNxdOevsCtpkUmjJbsjDYw8QGpdmPQTUCz94PzpysPeBg==" length="5264317"
-        sparkle:sha256="4e8defc680daa6e09cb2daba576aa243683c775b93a9510ce5f12544d222de4d"
+        sparkle:edSignature="VlpDLsuBZGNyruyKFtMCQNiTRTLzBINIxhJRHlMuFHcc7VMvOEaE+nGsKngJZiYbZgDM6m3bpPlQAvvBjSwuAw==" length="9428047"
+        sparkle:sha256="436e756e0fe1803eba6d8825ba9dc449f2d27f229ff007ef19aadc8fa3e1df21"
       />
     </item>
   </channel>
