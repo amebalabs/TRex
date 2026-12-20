@@ -15,7 +15,6 @@ cask "trex" do
   auto_updates true
 
   app "TRex.app"
-  binary "#{appdir}/TRex.app/Contents/MacOS/TRex CMD", target: "trex"
 
   zap trash: [
     "~/Library/Application Support/com.ameba.TRex",
